@@ -25,8 +25,23 @@ export function codigosLidos(r) {
     ...(r.obd?.falhas ?? []).map((f) => f.codigo),
     ...(r.uds?.falhas ?? []).map((f) => f.codigo.slice(0, 5)),
     ...(r.tp20?.falhas?.lista ?? []).map((f) => f.sae),
+    ...(r.linhaK?.falhas?.lista ?? []).map((f) => f.sae),
   ];
 }
+
+// O câmbio respondeu ao diagnóstico por algum caminho?
+export function cambioRespondeu(r) {
+  const cambioOBD = Boolean(r.obd?.modulos?.['7E9'] || r.obd?.modulos?.['18']);
+  return cambioOBD || Boolean(r.uds?.respondeu || r.tp20?.abriu || r.linhaK?.identificacao);
+}
+
+// Memória de falhas do câmbio lida por algum caminho (null = não foi lida).
+export function memoriaCambio(r) {
+  for (const f of [r.linhaK?.falhas, r.tp20?.falhas]) if (f) return f.lista;
+  return r.uds?.falhas ?? null;
+}
+
+const EMERGENCIA_NORMAL = new Set([0, 5, 6, 7]);
 
 export function pistas(r) {
   const p = [];
@@ -40,19 +55,84 @@ export function pistas(r) {
   }
   const codigos = codigosLidos(r);
   for (const f of new Set(codigos.map(familia).filter(Boolean))) if (DICAS[f]) p.push(DICAS[f]);
-  const cambioOBD = Boolean(r.obd?.modulos?.['7E9'] || r.obd?.modulos?.['18']);
-  if (r.protocolo?.ok && !cambioOBD && !r.uds?.respondeu && !r.tp20?.abriu) {
-    p.push('O câmbio não respondeu por nenhum caminho testado. Próximo degrau: interface com suporte VW (VCDS ou OBDeleven) ou scanner de oficina com I-Motion.');
+
+  // Escuta da rede: o que o próprio câmbio anuncia (formato VW PQ: conferir no carro)
+  const g1 = r.escuta?.cambio?.getriebe1;
+  const mem = memoriaCambio(r);
+  if (g1?.falhaGuardada) {
+    if (!mem) p.push('Na rede, o próprio câmbio avisa que tem falha guardada (mensagem 0x440). O código em si só sai pelo diagnóstico do câmbio.');
+    else if (mem.length) p.push('Na rede, o câmbio também avisa que tem falha guardada (mensagem 0x440): bate com a memória de falhas lida.');
+    else p.push('Na rede, o câmbio avisa falha guardada (mensagem 0x440), mas a memória lida veio vazia: conferir, porque o formato da mensagem é inferência.');
+  }
+  if (g1 && !EMERGENCIA_NORMAL.has(g1.emergenciaCodigo)) p.push(`Na rede, o câmbio indica modo de emergência: ${g1.emergencia}.`);
+  for (const m of r.cambioAoVivo?.mudancas ?? []) {
+    const e = m.estado.getriebe1;
+    if (e && !EMERGENCIA_NORMAL.has(e.emergenciaCodigo)) {
+      p.push(`No ao vivo pela rede, aos ${num(m.s)} s, o câmbio entrou em modo de emergência (${e.emergencia}) com a alavanca em ${e.alavanca}.`);
+      break;
+    }
+  }
+  if (r.escuta?.ids?.length && !r.escuta.cambio) {
+    p.push('Nenhuma mensagem conhecida do câmbio (0x440/0x540) na rede: este câmbio pode usar outros IDs. A lista de IDs ouvidos ajuda a achar.');
+  }
+
+  // Protocolos: motor como referência, câmbio pela linha K
+  const mt = r.motorVW;
+  if (mt?.tp20?.abriu && r.tp20 && !r.tp20.abriu) {
+    p.push('O motor abriu o canal VW TP2.0 e o câmbio não: o câmbio não atende diagnóstico TP2.0 nesta rede.');
+  }
+  if (mt && !mt.tp20?.abriu && !mt.uds?.fala) {
+    p.push('Nem o motor fala os protocolos VW pela rede CAN (TP2.0 ou UDS): o diagnóstico VW deste carro deve passar pela linha K.');
+  }
+  const k = r.linhaK;
+  if (k?.protocolo === 'KW1281') {
+    p.push('O câmbio atendeu na linha K com o protocolo antigo KW1281, que o ELM327 não fala. Caminho barato: cabo KKL (USB) com o VCDS-Lite num notebook Windows.');
+  } else if (k && !k.identificacao && /BUS INIT|iniciar a linha K/i.test(k.erro ?? '')) {
+    p.push('A linha K não iniciou no endereço 02: ou o câmbio não usa a linha K, ou o adaptador (clone) não faz bem o início lento. Um cabo KKL tira a dúvida.');
+  }
+
+  if (r.protocolo?.ok && !cambioRespondeu(r)) {
+    p.push('O câmbio não respondeu a nenhum pedido de diagnóstico testado (OBD, UDS, TP2.0 e linha K). Próximo degrau: interface com suporte VW (VCDS ou OBDeleven) ou scanner de oficina com I-Motion.');
   }
   if (r.tp20?.abriu && !r.tp20.identificacao && !r.tp20.blocos.length) {
     p.push('O canal TP2.0 abriu, mas os dados não vieram: limite conhecido do ELM327 (confirmação lenta). O log mostra até onde chegou.');
   }
   if (r.tp20?.repetidos) p.push(`O câmbio repetiu ${r.tp20.repetidos} pacote(s): confirmação (ACK) atrasada pelo Bluetooth. Conferir se a leitura veio completa.`);
-  if (r.protocolo?.ok && !codigos.length) {
-    p.push('Nenhuma falha guardada nos caminhos lidos. Defeito hidráulico ou mecânico pode não gerar código (a Napro cita a válvula EV0).');
+  if (mem && !mem.length) {
+    p.push('O câmbio respondeu e não tem falha guardada. Defeito hidráulico ou mecânico pode não gerar código (a Napro cita a válvula EV0).');
   }
   return p;
 }
+
+const simNao = (b) => (b ? 'SIM' : 'não');
+
+function linhasCambioRede(c) {
+  const out = [];
+  const g1 = c?.getriebe1;
+  const g2 = c?.getriebe2;
+  if (g1) {
+    out.push(`- 0x440 (Getriebe_1): ${g1.bruto}`);
+    out.push(`  · alavanca ${g1.alavanca} · marcha ${g1.marcha} · emergência: ${g1.emergencia} (código ${g1.emergenciaCodigo})`);
+    out.push(`  · falha guardada: ${simNao(g1.falhaGuardada)} · pede luz de falha: ${simNao(g1.pedeLuzOBD)} · trocando marcha: ${simNao(g1.trocando)}`);
+  } else out.push('- 0x440 (Getriebe_1): AUSENTE');
+  if (g2) {
+    out.push(`- 0x540 (Getriebe_2): ${g2.bruto}`);
+    out.push(`  · luz da embreagem: ${simNao(g2.luzEmbreagem)} · pede adaptação do arrasto: ${simNao(g2.pedeAdaptacaoCreep)} · marcha lenta pedida: ${g2.marchaLentaAlvo} rpm · marcha no painel: código ${g2.marchaNoPainel}`);
+  } else out.push('- 0x540 (Getriebe_2): AUSENTE');
+  return out;
+}
+
+const resumoEstado = (e) => {
+  const g1 = e.getriebe1;
+  const g2 = e.getriebe2;
+  return [
+    g1 ? `alavanca ${g1.alavanca}` : 'alavanca AUSENTE',
+    g1 ? `marcha ${g1.marcha}` : null,
+    g1 ? `emergência: ${g1.emergencia}` : null,
+    g1 ? `falha guardada: ${simNao(g1.falhaGuardada)}` : null,
+    g2 ? `luz da embreagem: ${simNao(g2.luzEmbreagem)}` : null,
+  ].filter(Boolean).join(' · ');
+};
 
 function linhaFalha(codigo, extra = '') {
   const d = descrever(codigo);
@@ -66,7 +146,7 @@ function campoBloco(c) {
 export function textoRelatorio(r, log = []) {
   const L = [];
   const t = (s = '') => L.push(s);
-  t('RELATÓRIO DO LEITOR I-MOTION (v1, só leitura)');
+  t('RELATÓRIO DO LEITOR I-MOTION (v2, só leitura)');
   t(`Data: ${new Date(r.quando).toLocaleString('pt-BR')}`);
   t(`Origem: ${r.demo ? 'DEMONSTRAÇÃO (dados inventados)' : 'carro real'}`);
   t('Tudo abaixo é FATO lido do carro, exceto PISTAS (INFERÊNCIA) e as descrições (fonte entre colchetes).');
@@ -99,6 +179,15 @@ export function textoRelatorio(r, log = []) {
     if (!r.obd.instantaneo.length) t('- AUSENTE');
     for (const v of r.obd.instantaneo) t(`- ${v.id} ${v.nome}: ${num(v.valor)} ${v.un}`);
   }
+  if (r.escuta) {
+    const e = r.escuta;
+    t();
+    t('ESCUTA DA REDE (o adaptador só ouviu, não enviou nada)');
+    t(`- ${e.quadros} quadro(s), ${e.ids.length} ID(s)${e.bufferCheio ? ' · a memória do adaptador lotou em alguma faixa: a lista é uma amostra' : ''}`);
+    for (const x of e.ids) t(`- ${x.id}${x.cambio ? ` (${x.cambio}, câmbio)` : ''}: ${x.n}x · último ${x.ultimo}${x.mudou ? ' · variou' : ''}`);
+    t('Mensagens do câmbio (posições da tabela pública VW PQ: INFERÊNCIA até conferir no carro)');
+    for (const l of linhasCambioRede(e.cambio)) t(l);
+  }
   if (r.uds) {
     const u = r.uds;
     t();
@@ -127,6 +216,42 @@ export function textoRelatorio(r, log = []) {
       for (const x of c.recusas) t(`- ${x.pedido} → ${x.resposta}${x.recusa ? ` (${x.recusa.texto})` : ''}`);
       if (c.erro) t(`- parou em: ${c.erro}`);
     }
+  }
+  if (r.motorVW) {
+    const m = r.motorVW;
+    t();
+    t('MOTOR: PROTOCOLOS VW (só identificação, para saber o caminho do diagnóstico)');
+    const u = m.uds;
+    t(`- UDS (7E0 → 7E8): ${u?.fala ? `fala · ${u.valor}` : `não fala (${u?.resposta ?? 'AUSENTE'}${u?.recusa ? `: ${u.recusa.texto}` : ''})`}`);
+    const c = m.tp20;
+    t(`- TP2.0 (endereço 01): ${c?.abriu ? `abriu${c.identificacao ? ` · ${c.identificacao.texto}` : ' · identificação AUSENTE'}` : `não abriu (${c?.erro ?? 'AUSENTE'})`}`);
+  }
+  if (r.linhaK) {
+    const k = r.linhaK;
+    t();
+    t('CÂMBIO: LINHA K (início lento no endereço 02, KWP2000)');
+    t(`- início: ${k.iniciou ? 'sim' : 'não'} · palavras-chave: ${k.palavras ?? 'AUSENTE'}${k.protocolo ? ` (${k.protocolo})` : ''}`);
+    t(`- identificação: ${k.identificacao ?? 'AUSENTE'}`);
+    if (k.falhas) {
+      t(`- falhas: ${k.falhas.quantidade}`);
+      for (const f of k.falhas.lista) {
+        const vag = f.vag ? ` · VAG ${f.vag}${f.vagP ? ` → ${f.vagP}` : ''} (a conferir)` : '';
+        t(`  - ${linhaFalha(f.sae, ` (bytes ${f.bytes}, status ${f.status}${vag})`)}`);
+      }
+    } else if (k.identificacao) t('- falhas: AUSENTE');
+    for (const b of k.blocos) t(`- bloco ${String(b.bloco).padStart(3, '0')}: ${b.campos.map(campoBloco).join(' · ')}`);
+    if (k.erro) t(`- parou em: ${k.erro}`);
+    if (!k.identificacao && k.bruto) t(`- resposta bruta: ${String(k.bruto).replace(/\n/g, ' | ').slice(0, 300)}`);
+  }
+  const vivo = r.cambioAoVivo;
+  if (vivo?.mudancas?.length) {
+    t();
+    t('CÂMBIO AO VIVO PELA REDE (cada mudança, em segundos desde o início)');
+    for (const m of vivo.mudancas) t(`- ${num(m.s)} s: ${resumoEstado(m.estado)}`);
+  } else if (vivo) {
+    t();
+    t('CÂMBIO AO VIVO PELA REDE');
+    t('- nenhuma mensagem do câmbio ouvida');
   }
   t();
   t('PISTAS (INFERÊNCIA: conferir antes de agir)');

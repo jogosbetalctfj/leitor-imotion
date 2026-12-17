@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  analisar, codigoDTC, lerBlocoKWP, lerDTCs, lerDTCsKWP, lerPID, lerStatus, lerTextoModo9, mensagens, vagParaP,
+  analisar, codigoDTC, lerBlocoKWP, lerDTCs, lerDTCsKWP, lerPID, lerStatus, lerTextoModo9, mensagens, quebrarLinha, vagParaP,
 } from '../src/protocolo.js';
 
 test('código de falha SAE a partir de 2 bytes', () => {
@@ -70,4 +70,13 @@ test('falhas KWP (58) com status', () => {
   const [g] = lerDTCsKWP([0x58, 0x01, 0x46, 0x2d, 0x23]);
   assert.equal(g.vag, 17965);
   assert.equal(g.vagP, 'P1557');
+});
+
+test('linha K (KWP2000): tamanho no 1º byte ou num 4º byte; a soma de verificação fica de fora', () => {
+  assert.deepEqual(quebrarLinha('83 F1 02 C1 EF 8F 37', '4'), { id: '02', bytes: [0xc1, 0xef, 0x8f] });
+  assert.deepEqual(quebrarLinha('80 F1 02 03 5A 9B 41 00', '4'), { id: '02', bytes: [0x5a, 0x9b, 0x41] });
+  const a = analisar('BUS INIT: ...OK\r83 F1 02 58 00 00 CE\r', '4');
+  assert.deepEqual(a.outras, ['BUS INIT: ...OK']);
+  assert.deepEqual(a.quadros[0], { id: '02', bytes: [0x58, 0x00, 0x00] });
+  assert.equal(analisar('BUS INIT: ...ERROR', '4').erros[0].motivo, 'falha ao iniciar a linha K');
 });

@@ -61,6 +61,53 @@ export class ELM {
     return tarefa;
   }
 
+  // Escuta a rede por `ms` (ATMA): o adaptador só ouve, não transmite.
+  // Para parar, manda um espaço: interrompe a escuta e, se ela já tiver parado
+  // sozinha (BUFFER FULL), é ignorado. Nunca manda um Enter sozinho, que repete o comando.
+  escutar(ms = 700) {
+    try {
+      exigirSomenteLeitura('ATMA', 'obd');
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    const tarefa = this.fila.then(() => this._escutarAgora(ms));
+    this.fila = tarefa.catch(() => {});
+    return tarefa;
+  }
+
+  async _escutarAgora(ms) {
+    this.buffer = '';
+    this._registrar('>', `ATMA (escuta por ${ms} ms)`);
+    await this.t.escrever('ATMA\r');
+    await new Promise((r) => setTimeout(r, ms));
+    let bruto;
+    const i = this.buffer.indexOf('>');
+    if (i >= 0) {
+      bruto = this.buffer.slice(0, i);
+      this.buffer = this.buffer.slice(i + 1);
+    } else {
+      const resposta = new Promise((resolver, rejeitar) => {
+        const timer = setTimeout(() => {
+          this.pendente = null;
+          this.sujo = true;
+          rejeitar(new TempoEsgotado('ATMA', 3000));
+        }, 3000);
+        this.pendente = { resolver, timer };
+      });
+      await this.t.escrever(' ');
+      try {
+        bruto = await resposta;
+      } catch (e) {
+        this._registrar('!', e.message);
+        throw e;
+      }
+    }
+    const texto = limparEco(bruto, 'ATMA');
+    const linhas = texto.split('\n').filter(Boolean).length;
+    this._registrar('<', `(escuta: ${linhas} linhas; texto completo nos dados .json)`);
+    return texto;
+  }
+
   async _agora(cmd, timeout) {
     if (this.sujo) {
       // depois de um tempo esgotado, deixa o adaptador terminar e descarta o resto

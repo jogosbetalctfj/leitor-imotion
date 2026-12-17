@@ -1,29 +1,35 @@
 // Carro de demonstração: imita um ELM327 v1.5 ligado a um carro com câmbio automatizado.
 // TODOS OS DADOS SÃO INVENTADOS. Serve só para testar o site sem o carro.
+// cambio: 'linhaK' (padrão: câmbio só responde pela linha K) ou 'tp20' (responde por TP2.0).
 import { hex2 } from './protocolo.js';
 
 const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
 const deHex = (s) => s.match(/../g).map((x) => parseInt(x, 16));
 
 export class TransporteDemo {
-  constructor({ atraso = 20, repetir = true } = {}) {
+  constructor({ atraso = 20, repetir = true, cambio = 'linhaK' } = {}) {
     this.nome = 'Carro de demonstração (dados inventados)';
     this.demo = true;
     this.atraso = atraso;
     this.repetir = repetir; // simula o módulo repetindo um pacote (ACK atrasado)
+    this.cambio = cambio;
     this.ouvinte = () => {};
     this.entrada = '';
     this.inicio = Date.now();
     this.escritas = [];
     this.saida = Promise.resolve();
+    this.monitor = null;
+    this.contador = 0;
     this._zerar();
   }
 
   _zerar() {
-    this.e = { eco: true, esp: true, cab: false, caf: true, sh: null, cra: null };
+    this.e = { eco: true, esp: true, cab: false, caf: true, sh: null, cra: null, cf: 0, cm: 0 };
     this.proto = '0';
     this.achou = false;
     this.tp = null;
+    this.iia = '33';
+    this.kInit = false;
   }
 
   aoReceber(fn) {
@@ -32,10 +38,17 @@ export class TransporteDemo {
 
   async abrir() {}
 
-  async fechar() {}
+  async fechar() {
+    this._pararMonitor();
+  }
 
   async escrever(texto) {
     this.escritas.push(texto);
+    if (this.monitor) {
+      this._pararMonitor(); // qualquer caractere interrompe a escuta (e é descartado)
+      this._emitir('\r\r>');
+      return;
+    }
     this.entrada += texto;
     let i;
     while ((i = this.entrada.indexOf('\r')) >= 0) {
@@ -45,12 +58,13 @@ export class TransporteDemo {
     }
   }
 
-  // Entrega em pedaços pequenos, como o Bluetooth faz.
-  _emitir(texto) {
-    const pedacos = texto.match(/[\s\S]{1,7}/g) ?? [];
+  // Entrega em pedaços pequenos, como o Bluetooth faz. A escuta sai em blocos maiores e sem espera,
+  // senão a fila atrasa e o sinal de fim (">") demora a chegar.
+  _emitir(texto, { tamanho = 7, atraso = this.atraso } = {}) {
+    const pedacos = texto.match(new RegExp(`[\\s\\S]{1,${tamanho}}`, 'g')) ?? [];
     this.saida = this.saida.then(async () => {
       for (const p of pedacos) {
-        await new Promise((r) => setTimeout(r, this.atraso ? Math.random() * this.atraso : 0));
+        await new Promise((r) => setTimeout(r, atraso ? Math.random() * atraso : 0));
         this.ouvinte(p);
       }
     });
@@ -60,8 +74,13 @@ export class TransporteDemo {
     const n = linha.toUpperCase().replace(/\s+/g, '');
     const eco = this.e.eco ? `${linha}\r` : '';
     const fim = (linhas) => `${eco}${linhas.join('\r')}\r\r>`;
+    if (n === 'ATMA') {
+      this._iniciarMonitor();
+      return eco;
+    }
     if (n.startsWith('AT')) return fim(this._at(n.slice(2)));
     if (!/^(?:[0-9A-F]{2})+$/.test(n)) return fim(['?']);
+    if (this.proto === '4') return fim(this._linhaK(deHex(n)));
     const antes = [];
     if (!this.achou) {
       if (this.proto !== '0' && this.proto !== '6') return fim(['UNABLE TO CONNECT']);
@@ -83,11 +102,12 @@ export class TransporteDemo {
     if (c === '@1') return ['OBDII to RS232 Interpreter'];
     if (c === 'RV') return [`${(this._vivo().mv / 1000).toFixed(1)}V`];
     if (c === 'D') {
-      Object.assign(e, { eco: true, cab: false, caf: true, sh: null, cra: null });
+      Object.assign(e, { eco: true, cab: false, caf: true, sh: null, cra: null, cf: 0, cm: 0 });
       return ['OK'];
     }
     if (c === 'DPN') return [this.achou ? (this.proto === '0' ? 'A6' : this.proto) : `A${this.proto}`];
     if (c === 'DP') return [this.achou ? 'AUTO, ISO 15765-4 (CAN 11/500)' : 'AUTO'];
+    if (c === 'KW') return [this.kInit ? '1:EF 2:8F' : '1:00 2:00'];
     if ((m = c.match(/^([EHS])([01])$/))) {
       e[{ E: 'eco', H: 'cab', S: 'esp' }[m[1]]] = m[2] === '1';
       return ['OK'];
@@ -95,21 +115,31 @@ export class TransporteDemo {
     if ((m = c.match(/^SP([0-9A-C])$/))) {
       this.proto = m[1];
       this.achou = m[1] === '6';
+      this.kInit = false;
       return ['OK'];
     }
-    if ((m = c.match(/^SH([0-9A-F]{3})$/))) {
+    if ((m = c.match(/^SH([0-9A-F]{3}|[0-9A-F]{6})$/))) {
       e.sh = m[1];
       return ['OK'];
     }
     if ((m = c.match(/^CRA([0-9A-F]{3})?$/)) || c === 'AR') {
       e.cra = m?.[1] ?? null;
+      if (!e.cra) Object.assign(e, { cf: 0, cm: 0 }); // filtro de volta ao automático
+      return ['OK'];
+    }
+    if ((m = c.match(/^C([FM])([0-9A-F]{3})$/))) {
+      e[m[1] === 'F' ? 'cf' : 'cm'] = parseInt(m[2], 16);
       return ['OK'];
     }
     if ((m = c.match(/^CAF([01])$/))) {
       e.caf = m[1] === '1';
       return ['OK'];
     }
-    if (/^(?:L[01]|R[01]|AT[0-2]|ST[0-9A-F]{2}|CFC[01]|PC)$/.test(c)) return ['OK'];
+    if ((m = c.match(/^IIA([0-9A-F]{2})$/))) {
+      this.iia = m[1];
+      return ['OK'];
+    }
+    if (/^(?:L[01]|R[01]|AT[0-2]|ST[0-9A-F]{2}|CFC[01]|PC|CSM[01]|KW[01]|AL)$/.test(c)) return ['OK'];
     return ['?'];
   }
 
@@ -145,10 +175,13 @@ export class TransporteDemo {
 
   _vivo() {
     const t = (Date.now() - this.inicio) / 1000;
+    const fase = Math.floor(t / 4) % 4; // alavanca: N, D, N, R (4 s cada)
     return {
       rpm: Math.round(790 + 45 * Math.sin(t * 1.3)),
       temp: Math.min(92, Math.round(55 + t * 0.6)),
       mv: Math.round(13900 + 120 * Math.sin(t / 2)),
+      alavanca: [6, 5, 6, 7][fase],
+      marcha: [0, 1, 0, 7][fase],
     };
   }
 
@@ -175,18 +208,19 @@ export class TransporteDemo {
     return tabela[b.map(hex2).join('')] ?? null;
   }
 
-  // Pedido direto ao módulo: este câmbio inventado não fala UDS.
+  // Pedido direto ao módulo: este carro inventado não fala UDS.
   _fisico(ecu, b) {
     if ([0x22, 0x19, 0x3e].includes(b[0])) return [0x7f, b[0], 0x11];
     return this._obd(ecu, b);
   }
 
-  // Modo cru (ATCAF0): VW TP2.0. Canal pedido em 200, câmbio responde em 202, depois 740 → 300.
+  // Modo cru (ATCAF0): VW TP2.0. Canal pedido em 200; o módulo responde em 200 + endereço.
   _cru(b) {
     let saida = [];
-    if (this.e.sh === '200' && b[0] === 0x02 && b[1] === 0xc0) {
-      this.tp = { seq: 0 };
-      saida = [['202', [0x00, 0xd0, 0x00, 0x03, 0x40, 0x07, 0x01]]];
+    const atende = b[0] === 0x01 || (b[0] === 0x02 && this.cambio === 'tp20');
+    if (this.e.sh === '200' && b[1] === 0xc0 && atende) {
+      this.tp = { seq: 0, modulo: b[0] };
+      saida = [[`20${b[0]}`, [0x00, 0xd0, 0x00, 0x03, 0x40, 0x07, 0x01]]];
     } else if (this.e.sh === '740' && this.tp) {
       saida = this._tp20(b).map((q) => ['300', q]);
     }
@@ -203,7 +237,7 @@ export class TransporteDemo {
     if (op > 0x3) return []; // ACK do leitor
     const out = op <= 0x1 ? [[0xb0 | ((b[0] + 1) & 0x0f)]] : [];
     const kwp = b.slice(3, 3 + ((b[1] << 8) | b[2]));
-    const pacotes = this._pacotes(this._kwp(kwp));
+    const pacotes = this._pacotes(this._kwp(kwp, this.tp.modulo));
     if (this.repetir && kwp[0] === 0x1a) pacotes.push(pacotes[pacotes.length - 1]);
     return [...out, ...pacotes];
   }
@@ -219,15 +253,75 @@ export class TransporteDemo {
     return pacotes;
   }
 
-  _kwp(k) {
+  _kwp(k, modulo = 0x02) {
     const chave = k.map(hex2).join('');
     if (chave === '1089') return [0x50, 0x89];
-    if (chave === '1A9B') return [0x5a, 0x9b, ...bytesDe('DEMO-000-000 CAMBIO DEMO   H00 0000'), 0x00, 0x00];
+    if (chave === '1A9B') {
+      const txt = modulo === 0x01 ? 'DEMO-000-001 MOTOR DEMO    H00 0000' : 'DEMO-000-000 CAMBIO DEMO   H00 0000';
+      return [0x5a, 0x9b, ...bytesDe(txt), 0x00, 0x00];
+    }
     if (chave === '1802FF00') return [0x58, 0x01, 0x17, 0x5f, 0x24];
     if (chave === '2101') return [0x61, 0x01, 0x01, 0xc8, 0x13, 0x05, 0x0a, 0x96, 0x06, 0x64, 0x8b, 0x07, 0x64, 0x00];
     if (chave === '2102') return [0x61, 0x02, 0x10, 0x01, 0x05, 0x25, 0x00, 0x02, 0x14, 0x80, 0x90, 0x08, 0x0a, 0x01];
     if (k[0] === 0x21) return [0x7f, 0x21, 0x31];
     if (k[0] === 0x3e) return [0x7e];
     return [0x7f, k[0] ?? 0, 0x11];
+  }
+
+  // Linha K (ATSP4): início lento no endereço do ATIIA; responde em KWP2000 com cabeçalho e soma.
+  _linhaK(b) {
+    const antes = [];
+    if (!this.kInit) {
+      if (this.iia !== '02' || this.cambio !== 'linhaK') return ['BUS INIT: ...ERROR'];
+      this.kInit = true;
+      antes.push('BUS INIT: ...OK');
+    }
+    const d = this._kwp(b, 0x02);
+    const cab = d.length <= 63 ? [0x80 | d.length, 0xf1, 0x02] : [0x80, 0xf1, 0x02, d.length];
+    const q = [...cab, ...d];
+    q.push(q.reduce((s, x) => s + x, 0) & 0xff);
+    return [...antes, q.map(hex2).join(this.e.esp ? ' ' : '')];
+  }
+
+  // Escuta (ATMA): a rede inventada, com as mensagens do câmbio no padrão VW PQ.
+  _quadroRede(id) {
+    const v = this._vivo();
+    const c = (this.contador = (this.contador + 1) & 0x0f);
+    const rpm = v.rpm * 4;
+    switch (id) {
+      case 0x1a0: return [0x18, 0x00, 0x00, 0x00, 0xfe, 0xfe, 0x00, c];
+      case 0x280: return [0x01, 0x20, rpm & 0xff, rpm >> 8, 0x20, 0x20, 0x00, 0x20];
+      case 0x288: return [0x80, 0x5a, 0x10, 0x00, 0x00, 0x00, 0x00, c << 4];
+      case 0x320: return [0x00, 0x00, 0x90, 0x00, 0x00, 0x00, 0x00, c];
+      case 0x440: return [0x00, (v.alavanca << 4) | v.marcha, 0x00, 0x00, 0x00, 0x00, 0x80 | (c << 3), 0x05];
+      case 0x540: return [c << 4, 80, 0x00, 0x00, 0x00, 0x00, 0x00, (v.marcha << 4) | v.marcha];
+      default: return [0, 0, 0, 0, 0, 0, 0, c];
+    }
+  }
+
+  _iniciarMonitor() {
+    const rede = [[0x1a0, 4], [0x280, 8], [0x288, 4], [0x320, 2], [0x440, 4], [0x540, 2], [0x5a0, 1]];
+    const passa = (id) => (this.e.cra ? parseInt(this.e.cra, 16) === id : (id & this.e.cm) === (this.e.cf & this.e.cm));
+    let linhas = 0;
+    this.monitor = setInterval(() => {
+      const saida = [];
+      for (const [id, porTique] of rede) {
+        if (!passa(id)) continue;
+        for (let i = 0; i < porTique; i++) saida.push(this._linha(id.toString(16).toUpperCase().padStart(3, '0'), this._quadroRede(id)));
+      }
+      if (!saida.length) return;
+      linhas += saida.length;
+      if (linhas > 60) {
+        this._pararMonitor();
+        this._emitir(`${saida.join('\r')}\rBUFFER FULL\r\r>`, { tamanho: 64, atraso: 0 });
+        return;
+      }
+      this._emitir(`${saida.join('\r')}\r`, { tamanho: 64, atraso: 0 });
+    }, 40);
+  }
+
+  _pararMonitor() {
+    clearInterval(this.monitor);
+    this.monitor = null;
   }
 }

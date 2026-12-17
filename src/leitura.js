@@ -1,15 +1,22 @@
 // Roteiro "Ler tudo": adaptador → carro → OBD padrão → sondas do câmbio → adaptador ao normal.
 // Só leitura. Cada passo registra o que conseguiu e o que ficou AUSENTE.
-import { PROTOCOLOS, analisar, ascii, ehCAN, ehCAN11, hexBytes, lerDTCs, lerDTCsUDS, lerPID, lerRecusa, lerStatus, lerTextoModo9, mensagens } from './protocolo.js';
+import {
+  PROTOCOLOS, analisar, ascii, ehCAN, ehCAN11, hex2, hexBytes, lerBlocoKWP, lerDTCs, lerDTCsKWP, lerDTCsUDS, lerPID, lerRecusa,
+  lerStatus, lerTextoModo9, mensagens,
+} from './protocolo.js';
 import { TempoEsgotado } from './elm.js';
 import { sondarTP20 } from './tp20.js';
+import { escutarRede } from './escuta.js';
 
 export const PASSOS = [
   'Adaptador',
   'Ligar com o carro',
   'OBD padrão: módulos, falhas e nomes',
+  'Escutar a rede (sem enviar nada)',
   'Câmbio: sonda UDS (7E1 → 7E9)',
   'Câmbio: sonda VW TP2.0 (endereço 02)',
+  'Motor: qual protocolo VW o carro usa',
+  'Câmbio: linha K (endereço 02)',
   'Adaptador de volta ao normal',
 ];
 
@@ -134,6 +141,79 @@ export async function sondarUDS(elm) {
   return u;
 }
 
+// Motor pelos protocolos VW (só identificação): diz se o carro usa UDS ou TP2.0 na rede CAN.
+export async function sondarMotorVW(elm) {
+  const m = { uds: null, tp20: null };
+  await tentar(elm, 'ATSH7E0');
+  await tentar(elm, 'ATCRA7E8');
+  const r = mensagens(await tentar(elm, '22F187', { ctx: 'uds' }), '6');
+  const msg = r.porId.get('7E8')?.[0];
+  if (!msg) m.uds = { fala: false, resposta: r.erros[0]?.linha ?? 'sem resposta' };
+  else if (msg[0] === 0x62) m.uds = { fala: true, valor: ascii(msg.slice(3)), resposta: hexBytes(msg) };
+  else m.uds = { fala: false, resposta: hexBytes(msg), recusa: lerRecusa(msg) };
+  await tentar(elm, 'ATCRA');
+  await tentar(elm, 'ATAR');
+  await tentar(elm, 'ATSH7DF');
+  m.tp20 = await sondarTP20(elm, { modulo: 0x01, completo: false });
+  return m;
+}
+
+// Palavras-chave da linha K: 01 8A = KW1281 (antigo, o ELM327 não fala); xx 8F = KWP2000.
+export function protocoloK(kb1, kb2) {
+  if (kb1 === 0x01 && kb2 === 0x8a) return 'KW1281';
+  if (kb2 === 0x8f) return 'KWP2000';
+  return 'desconhecido';
+}
+
+// Câmbio pela linha K: início lento (5 baud) no endereço 02 e pedidos KWP2000 só de leitura.
+export async function sondarLinhaK(elm) {
+  const k = { iniciou: false, palavras: null, protocolo: null, endereco: null, identificacao: null, falhas: null, blocos: [], erro: null, bruto: null };
+  for (const c of ['ATSP4', 'ATIIA02', 'ATKW0', 'ATAL', 'ATSH8102F1']) {
+    const r = await tentar(elm, c);
+    if (r.includes('?')) {
+      k.erro = `o adaptador não aceitou ${c}`;
+      return k;
+    }
+  }
+  const t = await tentar(elm, '1A9B', { ctx: 'kwp', timeout: 15000 });
+  k.bruto = t || 'sem resposta';
+  const m = (await tentar(elm, 'ATKW')).match(/1:\s*([0-9A-F]{2})\s*2:\s*([0-9A-F]{2})/i);
+  const kw = m && !(m[1] === '00' && m[2] === '00') ? m : null; // 00 00 = nenhuma palavra recebida
+  if (kw) {
+    k.palavras = `${kw[1]} ${kw[2]}`.toUpperCase();
+    k.protocolo = protocoloK(parseInt(kw[1], 16), parseInt(kw[2], 16));
+  }
+  const a = analisar(t, '4');
+  // a resposta deve vir do endereço 02; se vier de outro, vale a primeira resposta à identificação
+  const q = a.quadros.find((x) => x.id === '02') ?? a.quadros.find((x) => x.id && [0x5a, 0x7f].includes(x.bytes[0]));
+  const id = q?.bytes;
+  k.endereco = q?.id ?? null;
+  k.iniciou = Boolean(id || kw || a.outras.some((l) => l.startsWith('BUS INIT')));
+  if (!id) {
+    k.erro = a.erros[0] ? `${a.erros[0].motivo} (${a.erros[0].linha})` : 'sem resposta';
+    return k;
+  }
+  if (id[0] !== 0x5a) {
+    const rec = lerRecusa(id);
+    k.erro = `resposta à identificação: ${hexBytes(id)}${rec ? ` (${rec.texto})` : ''}`;
+    return k;
+  }
+  k.identificacao = ascii(id.slice(2));
+  const pedir = async (cmd, timeout = 5000) => analisar(await tentar(elm, cmd, { ctx: 'kwp', timeout }), '4').quadros.find((x) => x.id === k.endereco)?.bytes;
+  const f = await pedir('1802FF00');
+  if (f?.[0] === 0x58) k.falhas = { quantidade: f[1], lista: lerDTCsKWP(f), bruto: hexBytes(f) };
+  let seguidas = 0;
+  for (let n = 1; n <= 12 && seguidas < 2; n++) {
+    const m = await pedir(`21${hex2(n)}`, 4000);
+    const bl = lerBlocoKWP(m);
+    if (bl) {
+      k.blocos.push({ ...bl, bruto: hexBytes(m) });
+      seguidas = 0;
+    } else seguidas++;
+  }
+  return k;
+}
+
 export async function voltarAoNormal(elm) {
   await prepararAdaptador(elm);
   await tentar(elm, 'ATSP0');
@@ -142,15 +222,18 @@ export async function voltarAoNormal(elm) {
 
 export async function lerTudo(elm, { aoPasso = () => {}, demo = false } = {}) {
   const r = {
-    versao: 1,
+    versao: 2,
     quando: new Date().toISOString(),
     demo,
     passos: PASSOS.map((nome) => ({ nome, estado: 'espera', detalhe: '' })),
     adaptador: null,
     protocolo: null,
     obd: null,
+    escuta: null,
     uds: null,
     tp20: null,
+    motorVW: null,
+    linhaK: null,
     erro: null,
   };
   const passo = (i, estado, detalhe = '') => {
@@ -172,25 +255,42 @@ export async function lerTudo(elm, { aoPasso = () => {}, demo = false } = {}) {
     r.obd = await lerOBD(elm, r.protocolo.numero);
     passo(2, 'ok', `${Object.keys(r.obd.modulos).length} módulo(s) · ${r.obd.falhas.length} falha(s)`);
 
-    if (!ehCAN11(r.protocolo.numero)) {
-      passo(3, 'pulado', 'as sondas do câmbio precisam de CAN 11 bit');
-      passo(4, 'pulado', 'as sondas do câmbio precisam de CAN 11 bit');
-      passo(5, 'ok', 'nada a restaurar');
-      return r;
-    }
-    passo(3, 'rodando');
-    r.uds = await sondarUDS(elm);
-    passo(3, r.uds.fala ? 'ok' : 'nada', r.uds.fala ? `${r.uds.itens.length} dado(s)` : r.uds.respondeu ? 'respondeu, mas não fala UDS' : 'sem resposta');
+    if (ehCAN11(r.protocolo.numero)) {
+      passo(3, 'rodando');
+      r.escuta = await escutarRede(elm);
+      const nIds = r.escuta.ids.length;
+      const fala = r.escuta.cambio ? ' · o câmbio está falando na rede' : ' · nenhuma mensagem conhecida do câmbio';
+      passo(3, nIds ? 'ok' : 'nada', nIds ? `${nIds} ID(s) ouvidos${fala}` : 'nada ouvido');
 
-    if (r.protocolo.numero === '6') {
       passo(4, 'rodando');
-      r.tp20 = await sondarTP20(elm);
-      passo(4, r.tp20.abriu ? 'ok' : 'nada', r.tp20.abriu ? `canal aberto · ${r.tp20.blocos.length} bloco(s)` : r.tp20.erro);
-    } else passo(4, 'pulado', 'TP2.0 só em CAN 500 kbps');
+      r.uds = await sondarUDS(elm);
+      passo(4, r.uds.fala ? 'ok' : 'nada', r.uds.fala ? `${r.uds.itens.length} dado(s)` : r.uds.respondeu ? 'respondeu, mas não fala UDS' : 'sem resposta');
 
-    passo(5, 'rodando');
+      if (r.protocolo.numero === '6') {
+        passo(5, 'rodando');
+        r.tp20 = await sondarTP20(elm);
+        passo(5, r.tp20.abriu ? 'ok' : 'nada', r.tp20.abriu ? `canal aberto · ${r.tp20.blocos.length} bloco(s)` : r.tp20.erro);
+        passo(6, 'rodando');
+        r.motorVW = await sondarMotorVW(elm);
+        const mt = r.motorVW;
+        passo(6, mt.tp20.abriu || mt.uds.fala ? 'ok' : 'nada', `TP2.0: ${mt.tp20.abriu ? 'sim' : 'não'} · UDS: ${mt.uds.fala ? 'sim' : 'não'}`);
+      } else {
+        passo(5, 'pulado', 'TP2.0 só em CAN 500 kbps');
+        passo(6, 'pulado', 'TP2.0 só em CAN 500 kbps');
+      }
+    } else {
+      for (const i of [3, 4, 5, 6]) passo(i, 'pulado', 'precisa de CAN 11 bit');
+    }
+
+    passo(7, 'rodando');
+    r.linhaK = await sondarLinhaK(elm);
+    const k = r.linhaK;
+    const kTxt = k.identificacao ? `respondeu: ${k.identificacao}` : `${k.palavras ? `palavras-chave ${k.palavras} (${k.protocolo}) · ` : ''}${k.erro ?? 'sem resposta'}`;
+    passo(7, k.identificacao ? 'ok' : 'nada', kTxt);
+
+    passo(8, 'rodando');
     await voltarAoNormal(elm);
-    passo(5, 'ok');
+    passo(8, 'ok');
   } catch (e) {
     const i = r.passos.findIndex((p) => p.estado === 'rodando');
     if (i >= 0) passo(i, 'falhou', e.message);

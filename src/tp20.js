@@ -116,12 +116,18 @@ export class CanalTP20 {
   async fechar() {
     await this._mandar('A8');
   }
+
+  // Devolve o adaptador ao modo normal (CAN com ISO-TP, filtro automático, tempo padrão).
+  async restaurar() {
+    for (const c of ['ATCAF1', 'ATCRA', 'ATAR', 'ATST32', 'ATSH7DF']) await this._mandar(c, 'obd');
+  }
 }
 
-// Sonda completa: canal, sessão padrão, identificação, falhas e blocos de medição.
-export async function sondarTP20(elm, { blocos = 25 } = {}) {
-  const r = { abriu: false, canal: null, sessao: null, identificacao: null, falhas: null, blocos: [], recusas: [], erro: null, repetidos: 0 };
-  const c = new CanalTP20(elm, 0x02);
+// Sonda: canal, sessão padrão, identificação e, se `completo`, falhas e blocos de medição.
+// Câmbio = módulo 02. Motor = 01 (só identificação, para conferir o protocolo do carro).
+export async function sondarTP20(elm, { modulo = 0x02, blocos = 25, completo = true } = {}) {
+  const r = { modulo: hex2(modulo), abriu: false, canal: null, sessao: null, identificacao: null, falhas: null, blocos: [], recusas: [], erro: null, repetidos: 0 };
+  const c = new CanalTP20(elm, modulo);
   let etapa = 'abrir canal';
   try {
     r.canal = await c.abrir();
@@ -137,6 +143,7 @@ export async function sondarTP20(elm, { blocos = 25 } = {}) {
     const id = await c.pedir([0x1a, 0x9b]);
     if (id?.[0] === 0x5a) r.identificacao = { texto: ascii(id.slice(2)), bruto: hexBytes(id) };
     else r.recusas.push({ pedido: '1A 9B', resposta: id ? hexBytes(id) : 'sem resposta', recusa: lerRecusa(id) });
+    if (!completo) return r;
     etapa = 'falhas (18 02 FF 00)';
     const f = await c.pedir([0x18, 0x02, 0xff, 0x00]);
     if (f?.[0] === 0x58) r.falhas = { quantidade: f[1], lista: lerDTCsKWP(f), bruto: hexBytes(f) };
@@ -164,6 +171,11 @@ export async function sondarTP20(elm, { blocos = 25 } = {}) {
       } catch {
         /* canal já caiu */
       }
+    }
+    try {
+      await c.restaurar();
+    } catch {
+      /* adaptador caiu: o passo final (ATZ) arruma */
     }
   }
   return r;

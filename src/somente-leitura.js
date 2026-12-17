@@ -25,7 +25,8 @@ export function hexParaBytes(hex) {
 
 // Comandos do próprio adaptador (não chegam ao carro, exceto os de leitura).
 // Fora da lista: ATPP (grava parâmetros), AT@3 (grava texto), ATWM (mensagem
-// periódica), ATBRD/ATBRT (velocidade), ATMA/ATMR/ATMT (monitorar tudo).
+// periódica), ATBRD/ATBRT (velocidade), ATMR/ATMT (monitorar por endereço).
+// ATMA (escutar tudo) entra porque é passivo: o adaptador só ouve a rede.
 const AT_PERMITIDOS = [
   /^ATZ$/, /^ATWS$/, /^ATI$/, /^AT@1$/, /^ATRV$/, /^ATD$/, /^ATDPN?$/,
   /^ATE[01]$/, /^ATL[01]$/, /^ATS[01]$/, /^ATH[01]$/, /^ATR[01]$/,
@@ -33,6 +34,10 @@ const AT_PERMITIDOS = [
   /^ATSH(?:[0-9A-F]{3}|[0-9A-F]{6}|[0-9A-F]{8})$/,
   /^ATCRA(?:[0-9A-F]{3}|[0-9A-F]{8})?$/,
   /^ATCAF[01]$/, /^ATCFC[01]$/, /^ATAR$/, /^ATPC$/,
+  // v2: escutar a rede (não transmite nada) e linha K só com o câmbio/motor
+  // (ATAL deixa o adaptador aceitar respostas com mais de 7 bytes, como a identificação)
+  /^ATMA$/, /^ATCSM1$/, /^ATC[FM][0-9A-F]{3}$/,
+  /^ATIIA0[12]$/, /^ATKW[01]?$/, /^ATAL$/,
 ];
 
 // OBD-II padrão (SAE J1979): só os modos de leitura.
@@ -42,8 +47,8 @@ const OBD_MODOS = new Set([0x01, 0x02, 0x03, 0x06, 0x07, 0x09, 0x0a]);
 // UDS (ISO 14229): ler por identificador, ler falhas, manter conexão.
 const UDS_19_SUB = new Set([0x01, 0x02, 0x04, 0x06, 0x0a]);
 
-// Módulos que o TP2.0 pode abrir: só o câmbio (endereço 02).
-const TP20_DESTINOS = new Set([0x02]);
+// Módulos que o TP2.0 pode abrir: câmbio (02) e motor (01, só para conferir o protocolo).
+const TP20_DESTINOS = new Set([0x01, 0x02]);
 
 // KWP2000 da VW, dentro do TP2.0.
 export function kwpPermitido(b) {
@@ -95,7 +100,7 @@ function tp20AberturaPermitida(b) {
   );
 }
 
-// ctx diz o que o comando é: 'obd', 'uds', 'tp20-abrir' ou 'tp20'.
+// ctx diz o que o comando é: 'obd', 'uds', 'tp20-abrir', 'tp20' ou 'kwp' (KWP2000 pela linha K).
 export function exigirSomenteLeitura(cmd, ctx = 'obd') {
   const n = normalizar(cmd);
   if (n.startsWith('AT')) {
@@ -109,6 +114,7 @@ export function exigirSomenteLeitura(cmd, ctx = 'obd') {
   else if (ctx === 'uds') ok = udsPermitido(b);
   else if (ctx === 'tp20-abrir') ok = tp20AberturaPermitida(b);
   else if (ctx === 'tp20') ok = tp20Permitido(b);
+  else if (ctx === 'kwp') ok = kwpPermitido(b);
   else throw new ComandoBloqueado(cmd, `contexto desconhecido "${ctx}"`);
   if (!ok) throw new ComandoBloqueado(cmd, `não é leitura (${ctx})`);
   return true;

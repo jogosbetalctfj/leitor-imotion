@@ -90,6 +90,16 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .mostrador .rotulo { display: block; font-size: .75rem; color: var(--suave); }
 .mostrador .valor { display: block; font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .mostrador .un { font-size: .8rem; color: var(--suave); }
+.mostradores.cinco { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+@media (min-width: 640px) { .mostradores.cinco { grid-template-columns: repeat(5, 1fr); } }
+.mostrador .valor.texto { font-size: 1.15rem; line-height: 1.3; padding: 6px 0; }
+.mostrador.alerta { background: #fdecea; border-color: #f3b8b1; }
+.mostrador.alerta .valor { color: var(--erro); }
+
+.linha-tempo { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; font-size: .88rem; max-height: 220px; overflow: auto; }
+.linha-tempo li { display: grid; grid-template-columns: 56px 1fr; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--linha); }
+.linha-tempo .t { font-family: ui-monospace, Menlo, Consolas, monospace; color: var(--suave); text-align: right; }
+.linha-tempo .alerta { color: var(--erro); font-weight: 600; }
 
 details { margin-top: 12px; }
 summary { cursor: pointer; font-weight: 600; color: var(--marca); }

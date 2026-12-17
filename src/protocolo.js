@@ -53,7 +53,13 @@ export function quebrarLinha(linha, protocolo = '6') {
     return s.length >= 10 && s.length % 2 === 0 ? { id: s.slice(0, 8), bytes: pares(s.slice(8)) } : null;
   }
   const b = pares(s); // linha K / J1850: 3 bytes de cabeçalho, dados, soma de verificação
-  return b.length < 4 ? { id: null, bytes: b } : { id: hex2(b[2]), bytes: b.slice(3, -1) };
+  if (b.length < 4) return { id: null, bytes: b };
+  if (String(protocolo) === '4' || String(protocolo) === '5') {
+    // KWP2000: o tamanho vem nos 6 bits baixos do 1º byte, ou num 4º byte quando eles são 0
+    const n = b[0] & 0x3f;
+    return n ? { id: hex2(b[2]), bytes: b.slice(3, 3 + n) } : { id: hex2(b[2]), bytes: b.slice(4, 4 + b[3]) };
+  }
+  return { id: hex2(b[2]), bytes: b.slice(3, -1) };
 }
 
 export function analisar(texto, protocolo = '6') {

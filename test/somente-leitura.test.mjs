@@ -8,7 +8,9 @@ const passa = (cmd, ctx) => assert.equal(exigirSomenteLeitura(cmd, ctx), true, `
 const barra = (cmd, ctx) => assert.throws(() => exigirSomenteLeitura(cmd, ctx), ComandoBloqueado, `${cmd} (${ctx}) deveria ser bloqueado`);
 
 test('comandos de leitura passam', () => {
-  for (const c of ['ATZ', 'ATE0', 'ATH1', 'ATSP0', 'ATDPN', 'ATRV', 'ATSH7E1', 'ATCRA7E9', 'ATCRA', 'ATCAF0', 'ATST19']) passa(c, 'obd');
+  for (const c of ['ATZ', 'ATE0', 'ATH1', 'ATSP0', 'ATDPN', 'ATRV', 'ATSH7E1', 'ATCRA7E9', 'ATCRA', 'ATCAF0', 'ATST19', 'ATST32']) passa(c, 'obd');
+  // v2: escutar a rede e linha K
+  for (const c of ['ATMA', 'ATCSM1', 'ATCF400', 'ATCM700', 'ATCRA440', 'ATSP4', 'ATIIA02', 'ATIIA01', 'ATKW0', 'ATKW', 'ATAL', 'ATSH8102F1']) passa(c, 'obd');
   for (const c of ['0100', '010C', '03', '07', '0A', '0902', '090A']) passa(c, 'obd');
   for (const c of ['22F187', '22 F1 89', '1902FF', '3E00']) passa(c, 'uds');
   passa('02 C0 00 10 00 03 01', 'tp20-abrir');
@@ -29,13 +31,22 @@ test('gravação, codificação, atuadores, segurança e programação são bloq
 });
 
 test('comandos perigosos do próprio adaptador são bloqueados', () => {
-  for (const c of ['ATPP 0C SV 23', 'ATPP0CON', 'AT@3 ABC', 'ATBRD 23', 'ATMA', 'ATWM 81 10 F1 3E', 'ATXYZ']) barra(c, 'obd');
+  for (const c of ['ATPP 0C SV 23', 'ATPP0CON', 'AT@3 ABC', 'ATBRD 23', 'ATWM 81 10 F1 3E', 'ATWM8202F13E', 'ATXYZ']) barra(c, 'obd');
+  // escuta só passiva e linha K só com câmbio (02) ou motor (01)
+  for (const c of ['ATMR 10', 'ATMT 10', 'ATCSM0', 'ATIIA33', 'ATIIA10', 'ATIIA2', 'ATSW00', 'ATFI', 'ATSI']) barra(c, 'obd');
 });
 
-test('canal TP2.0 só com o câmbio (02) e no formato exato', () => {
-  barra('01 C0 00 10 00 03 01', 'tp20-abrir'); // motor
+test('canal TP2.0 só com o câmbio (02) e o motor (01), no formato exato', () => {
+  passa('01 C0 00 10 00 03 01', 'tp20-abrir'); // motor: só para conferir o protocolo
+  barra('03 C0 00 10 00 03 01', 'tp20-abrir'); // freio ABS: fora
+  barra('09 C0 00 10 00 03 01', 'tp20-abrir'); // central elétrica: fora
   barra('02 C0 00 10 00 03 02', 'tp20-abrir');
   barra('02 C0 00 10 00 03', 'tp20-abrir');
+});
+
+test('KWP2000 pela linha K (contexto kwp): só identificação, falhas, blocos e sessão padrão', () => {
+  for (const c of ['1A9B', '1802FF00', '2101', '21 0C', '1089', '3E']) passa(c, 'kwp');
+  for (const c of ['14FF00', '1400', '3101', '31B800', '1085', '1086', '2E0101', '3B9A', '2701', '3001', '04', '0100']) barra(c, 'kwp');
 });
 
 test('tamanho declarado precisa bater com o pedido', () => {
