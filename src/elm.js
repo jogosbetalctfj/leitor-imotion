@@ -1,0 +1,90 @@
+// Conversa com o ELM327: um comando por vez, espera o sinal ">" e guarda tudo no log.
+// Todo comando passa pela trava de somente-leitura ANTES de sair.
+import { exigirSomenteLeitura } from './somente-leitura.js';
+
+export class TempoEsgotado extends Error {
+  constructor(comando, ms) {
+    super(`Sem resposta em ${ms} ms: ${comando}`);
+    this.name = 'TempoEsgotado';
+  }
+}
+
+const norm = (s) => s.toUpperCase().replace(/\s+/g, '');
+
+export function limparEco(bruto, cmd) {
+  const linhas = bruto.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+  if (linhas.length && norm(linhas[0]) === norm(cmd)) linhas.shift();
+  return linhas.join('\n');
+}
+
+export class ELM {
+  constructor(transporte, { aoLog } = {}) {
+    this.t = transporte;
+    this.buffer = '';
+    this.pendente = null;
+    this.sujo = false;
+    this.fila = Promise.resolve();
+    this.log = [];
+    this.aoLog = aoLog;
+    this.inicio = Date.now();
+    transporte.aoReceber((txt) => this._chegou(txt));
+  }
+
+  _registrar(dir, texto) {
+    const e = { ms: Date.now() - this.inicio, dir, texto };
+    this.log.push(e);
+    this.aoLog?.(e);
+  }
+
+  _chegou(txt) {
+    this.buffer += txt;
+    const i = this.buffer.indexOf('>');
+    if (i < 0 || !this.pendente) return;
+    const bruto = this.buffer.slice(0, i);
+    this.buffer = this.buffer.slice(i + 1);
+    const p = this.pendente;
+    this.pendente = null;
+    clearTimeout(p.timer);
+    p.resolver(bruto);
+  }
+
+  // ctx: 'obd' | 'uds' | 'tp20-abrir' | 'tp20' (ver somente-leitura.js)
+  enviar(cmd, { ctx = 'obd', timeout = 4000 } = {}) {
+    try {
+      exigirSomenteLeitura(cmd, ctx);
+    } catch (e) {
+      this._registrar('x', `${cmd}  → BLOQUEADO (${e.motivo ?? e.message})`);
+      return Promise.reject(e);
+    }
+    const tarefa = this.fila.then(() => this._agora(cmd, timeout));
+    this.fila = tarefa.catch(() => {});
+    return tarefa;
+  }
+
+  async _agora(cmd, timeout) {
+    if (this.sujo) {
+      // depois de um tempo esgotado, deixa o adaptador terminar e descarta o resto
+      await new Promise((r) => setTimeout(r, 500));
+      this.sujo = false;
+    }
+    this.buffer = '';
+    const resposta = new Promise((resolver, rejeitar) => {
+      const timer = setTimeout(() => {
+        this.pendente = null;
+        this.sujo = true;
+        rejeitar(new TempoEsgotado(cmd, timeout));
+      }, timeout);
+      this.pendente = { resolver, timer };
+    });
+    this._registrar('>', cmd);
+    await this.t.escrever(cmd + '\r');
+    try {
+      const texto = limparEco(await resposta, cmd);
+      this._registrar('<', texto);
+      return texto;
+    } catch (e) {
+      this._registrar('!', e.message);
+      throw e;
+    }
+  }
+}

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f5257">
+  <title>Leitor I-Motion · só leitura</title>
+  <link rel="stylesheet" href="estilo.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <header class="topo">
+    <div class="marca">
+      <svg viewBox="0 0 48 48" aria-hidden="true" class="icone">
+        <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" stroke-width="3"/>
+        <path d="M14 14v20M24 14v20M34 14v10M14 24h20" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>Leitor I-Motion</h1>
+        <p>Câmbio automatizado ASG · ELM327 Bluetooth</p>
+      </div>
+    </div>
+    <span class="selo">SÓ LEITURA</span>
+  </header>
+
+  <main>
+    <div id="aviso-demo" class="faixa" hidden>DEMONSTRAÇÃO: carro simulado, dados inventados.</div>
+
+    <section class="cartao">
+      <h2><span class="num">0</span> Antes de começar</h2>
+      <ol class="lista">
+        <li>Parear o ELM327 no <b>Bluetooth do Android</b> (a senha costuma ser 1234 ou 0000).</li>
+        <li><b>Fechar o Car Scanner</b>: só um app usa o adaptador por vez.</li>
+        <li>Adaptador na tomada do diagnóstico, <b>ignição ligada</b>, motor desligado.</li>
+        <li>Abrir este site no <b>Chrome</b> atualizado.</li>
+      </ol>
+      <p id="suporte" class="nota"></p>
+    </section>
+
+    <section class="cartao">
+      <h2><span class="num">1</span> Conectar</h2>
+      <div class="botoes">
+        <button id="bt-conectar" class="primario">Conectar ao ELM327</button>
+        <button id="bt-todos" class="secundario">Não aparece? Mostrar todos</button>
+        <button id="bt-demo" class="fantasma">Testar sem o carro (demonstração)</button>
+      </div>
+      <p id="estado" class="estado">Desconectado</p>
+    </section>
+
+    <section class="cartao">
+      <h2><span class="num">2</span> Ler tudo</h2>
+      <p class="nota">Leva de 20 segundos a 1 minuto. Não desligue a ignição durante a leitura.</p>
+      <button id="bt-ler" class="primario" disabled>Ler tudo</button>
+      <ol id="passos" class="passos"></ol>
+      <p id="estado-leitura" class="estado"></p>
+    </section>
+
+    <section class="cartao" id="resultado" hidden>
+      <h2><span class="num">3</span> Resultado</h2>
+      <div id="resumo" class="grade"></div>
+      <h3>Falhas guardadas</h3>
+      <div id="falhas"></div>
+      <h3>O que o câmbio respondeu</h3>
+      <div id="cambio"></div>
+      <h3>Pistas <small>inferência: conferir antes de agir</small></h3>
+      <ul id="pistas" class="pistas"></ul>
+    </section>
+
+    <section class="cartao">
+      <h2><span class="num">4</span> Ao vivo</h2>
+      <div class="mostradores">
+        <div class="mostrador"><span class="rotulo">Rotação</span><span id="v-0c" class="valor">—</span><span class="un">rpm</span></div>
+        <div class="mostrador"><span class="rotulo">Velocidade</span><span id="v-0d" class="valor">—</span><span class="un">km/h</span></div>
+        <div class="mostrador"><span class="rotulo">Motor</span><span id="v-05" class="valor">—</span><span class="un">°C</span></div>
+        <div class="mostrador"><span class="rotulo">Tensão</span><span id="v-42" class="valor">—</span><span class="un">V</span></div>
+      </div>
+      <div class="botoes">
+        <button id="bt-vivo" class="secundario" disabled>Começar</button>
+        <button id="bt-csv" class="fantasma" disabled>Baixar planilha (CSV)</button>
+      </div>
+      <p class="nota">Liberado depois do "Ler tudo". Para ver o câmbio trabalhando, faça com o carro parado e freio puxado.</p>
+    </section>
+
+    <section class="cartao">
+      <h2><span class="num">5</span> Relatório para o Claude</h2>
+      <p class="nota">Copie e cole na conversa. Ele leva o log bruto, para a análise da possível solução.</p>
+      <div class="botoes">
+        <button id="bt-copiar" class="primario" disabled>Copiar relatório</button>
+        <button id="bt-baixar" class="secundario" disabled>Baixar .txt</button>
+        <button id="bt-json" class="fantasma" disabled>Baixar dados (.json)</button>
+      </div>
+      <details><summary>Ver o relatório</summary><pre id="texto-relatorio"></pre></details>
+      <details><summary>Log do adaptador</summary><pre id="log"></pre></details>
+    </section>
+  </main>
+
+  <footer>
+    <p><b>Este site só lê.</b> Ele nunca apaga falhas e não faz ajuste básico, purga, aprendizado, adaptação nem codificação. Os comandos de gravação são barrados no código antes de sair do celular (<a href="src/somente-leitura.js">ver a trava</a>).</p>
+    <p>Nada vai para servidor: os dados ficam no seu celular até você copiar.</p>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,233 @@
+// Carro de demonstração: imita um ELM327 v1.5 ligado a um carro com câmbio automatizado.
+// TODOS OS DADOS SÃO INVENTADOS. Serve só para testar o site sem o carro.
+import { hex2 } from './protocolo.js';
+
+const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
+const deHex = (s) => s.match(/../g).map((x) => parseInt(x, 16));
+
+export class TransporteDemo {
+  constructor({ atraso = 20, repetir = true } = {}) {
+    this.nome = 'Carro de demonstração (dados inventados)';
+    this.demo = true;
+    this.atraso = atraso;
+    this.repetir = repetir; // simula o módulo repetindo um pacote (ACK atrasado)
+    this.ouvinte = () => {};
+    this.entrada = '';
+    this.inicio = Date.now();
+    this.escritas = [];
+    this.saida = Promise.resolve();
+    this._zerar();
+  }
+
+  _zerar() {
+    this.e = { eco: true, esp: true, cab: false, caf: true, sh: null, cra: null };
+    this.proto = '0';
+    this.achou = false;
+    this.tp = null;
+  }
+
+  aoReceber(fn) {
+    this.ouvinte = fn;
+  }
+
+  async abrir() {}
+
+  async fechar() {}
+
+  async escrever(texto) {
+    this.escritas.push(texto);
+    this.entrada += texto;
+    let i;
+    while ((i = this.entrada.indexOf('\r')) >= 0) {
+      const linha = this.entrada.slice(0, i).trim();
+      this.entrada = this.entrada.slice(i + 1);
+      if (linha) this._emitir(this._responder(linha));
+    }
+  }
+
+  // Entrega em pedaços pequenos, como o Bluetooth faz.
+  _emitir(texto) {
+    const pedacos = texto.match(/[\s\S]{1,7}/g) ?? [];
+    this.saida = this.saida.then(async () => {
+      for (const p of pedacos) {
+        await new Promise((r) => setTimeout(r, this.atraso ? Math.random() * this.atraso : 0));
+        this.ouvinte(p);
+      }
+    });
+  }
+
+  _responder(linha) {
+    const n = linha.toUpperCase().replace(/\s+/g, '');
+    const eco = this.e.eco ? `${linha}\r` : '';
+    const fim = (linhas) => `${eco}${linhas.join('\r')}\r\r>`;
+    if (n.startsWith('AT')) return fim(this._at(n.slice(2)));
+    if (!/^(?:[0-9A-F]{2})+$/.test(n)) return fim(['?']);
+    const antes = [];
+    if (!this.achou) {
+      if (this.proto !== '0' && this.proto !== '6') return fim(['UNABLE TO CONNECT']);
+      if (this.proto === '0') antes.push('SEARCHING...');
+      this.achou = true;
+    }
+    const linhas = this.e.caf ? this._isotp(deHex(n)) : this._cru(deHex(n));
+    return fim([...antes, ...(linhas.length ? linhas : ['NO DATA'])]);
+  }
+
+  _at(c) {
+    const e = this.e;
+    let m;
+    if (c === 'Z' || c === 'WS') {
+      this._zerar();
+      return ['', 'ELM327 v1.5'];
+    }
+    if (c === 'I') return ['ELM327 v1.5'];
+    if (c === '@1') return ['OBDII to RS232 Interpreter'];
+    if (c === 'RV') return [`${(this._vivo().mv / 1000).toFixed(1)}V`];
+    if (c === 'D') {
+      Object.assign(e, { eco: true, cab: false, caf: true, sh: null, cra: null });
+      return ['OK'];
+    }
+    if (c === 'DPN') return [this.achou ? (this.proto === '0' ? 'A6' : this.proto) : `A${this.proto}`];
+    if (c === 'DP') return [this.achou ? 'AUTO, ISO 15765-4 (CAN 11/500)' : 'AUTO'];
+    if ((m = c.match(/^([EHS])([01])$/))) {
+      e[{ E: 'eco', H: 'cab', S: 'esp' }[m[1]]] = m[2] === '1';
+      return ['OK'];
+    }
+    if ((m = c.match(/^SP([0-9A-C])$/))) {
+      this.proto = m[1];
+      this.achou = m[1] === '6';
+      return ['OK'];
+    }
+    if ((m = c.match(/^SH([0-9A-F]{3})$/))) {
+      e.sh = m[1];
+      return ['OK'];
+    }
+    if ((m = c.match(/^CRA([0-9A-F]{3})?$/)) || c === 'AR') {
+      e.cra = m?.[1] ?? null;
+      return ['OK'];
+    }
+    if ((m = c.match(/^CAF([01])$/))) {
+      e.caf = m[1] === '1';
+      return ['OK'];
+    }
+    if (/^(?:L[01]|R[01]|AT[0-2]|ST[0-9A-F]{2}|CFC[01]|PC)$/.test(c)) return ['OK'];
+    return ['?'];
+  }
+
+  _linha(id, bytes) {
+    const partes = this.e.cab ? [id, ...bytes.map(hex2)] : bytes.map(hex2);
+    return partes.join(this.e.esp ? ' ' : '');
+  }
+
+  // Modo normal (ATCAF1): mensagens em quadros ISO-TP.
+  _isotp(b) {
+    const alvo = this.e.sh ?? '7DF';
+    const ecus = { '7DF': ['7E8', '7E9'], '7E0': ['7E8'], '7E1': ['7E9'] }[alvo] ?? [];
+    const linhas = [];
+    for (const ecu of ecus) {
+      if (this.e.cra && this.e.cra !== ecu) continue;
+      const msg = alvo === '7DF' ? this._obd(ecu, b) : this._fisico(ecu, b);
+      if (msg) linhas.push(...this._quadros(ecu, msg));
+    }
+    return linhas;
+  }
+
+  _quadros(id, msg) {
+    if (!this.e.cab) return [this._linha(id, msg)];
+    if (msg.length <= 7) {
+      const q = [msg.length, ...msg];
+      if (id === '7E9') while (q.length < 8) q.push(0x55); // este módulo mostra o enchimento
+      return [this._linha(id, q)];
+    }
+    const out = [this._linha(id, [0x10 | (msg.length >> 8), msg.length & 0xff, ...msg.slice(0, 6)])];
+    for (let i = 6, s = 1; i < msg.length; i += 7, s++) out.push(this._linha(id, [0x20 | (s & 0x0f), ...msg.slice(i, i + 7)]));
+    return out;
+  }
+
+  _vivo() {
+    const t = (Date.now() - this.inicio) / 1000;
+    return {
+      rpm: Math.round(790 + 45 * Math.sin(t * 1.3)),
+      temp: Math.min(92, Math.round(55 + t * 0.6)),
+      mv: Math.round(13900 + 120 * Math.sin(t / 2)),
+    };
+  }
+
+  _obd(ecu, b) {
+    const motor = ecu === '7E8';
+    const v = this._vivo();
+    const rpm = v.rpm * 4;
+    const tabela = {
+      '0100': motor ? [0x41, 0x00, 0xbe, 0x3f, 0xa8, 0x13] : [0x41, 0x00, 0x98, 0x18, 0x80, 0x01],
+      '0101': motor ? [0x41, 0x01, 0x81, 0x07, 0x65, 0x00] : [0x41, 0x01, 0x81, 0x00, 0x00, 0x00],
+      '03': motor ? [0x43, 0x01, 0x07, 0x00] : [0x43, 0x01, 0x17, 0x5f],
+      '07': [0x47, 0x00],
+      '0A': motor ? [0x4a, 0x00] : null,
+      '0902': motor ? [0x49, 0x02, 0x01, ...bytesDe('DEMONSTRACAO00000')] : null,
+      '0904': motor ? [0x49, 0x04, 0x01, ...bytesDe('DEMOCAL000000001')] : null,
+      '090A': [0x49, 0x0a, 0x01, ...bytesDe(motor ? 'ECM\0-EngineControl\0\0' : 'TCM\0-TransmissionCtl')],
+      '0104': motor ? [0x41, 0x04, 0x33] : null,
+      '0105': motor ? [0x41, 0x05, v.temp + 40] : null,
+      '010C': motor ? [0x41, 0x0c, rpm >> 8, rpm & 0xff] : null,
+      '010D': motor ? [0x41, 0x0d, 0x00] : null,
+      '0111': motor ? [0x41, 0x11, 0x26] : null,
+      '0142': motor ? [0x41, 0x42, v.mv >> 8, v.mv & 0xff] : null,
+    };
+    return tabela[b.map(hex2).join('')] ?? null;
+  }
+
+  // Pedido direto ao módulo: este câmbio inventado não fala UDS.
+  _fisico(ecu, b) {
+    if ([0x22, 0x19, 0x3e].includes(b[0])) return [0x7f, b[0], 0x11];
+    return this._obd(ecu, b);
+  }
+
+  // Modo cru (ATCAF0): VW TP2.0. Canal pedido em 200, câmbio responde em 202, depois 740 → 300.
+  _cru(b) {
+    let saida = [];
+    if (this.e.sh === '200' && b[0] === 0x02 && b[1] === 0xc0) {
+      this.tp = { seq: 0 };
+      saida = [['202', [0x00, 0xd0, 0x00, 0x03, 0x40, 0x07, 0x01]]];
+    } else if (this.e.sh === '740' && this.tp) {
+      saida = this._tp20(b).map((q) => ['300', q]);
+    }
+    return saida.filter(([id]) => !this.e.cra || this.e.cra === id).map(([id, q]) => this._linha(id, q));
+  }
+
+  _tp20(b) {
+    const op = b[0] >> 4;
+    if (b[0] === 0xa0 || b[0] === 0xa3) return [[0xa1, 0x0f, 0x8a, 0xff, 0x4a, 0xff]];
+    if (b[0] === 0xa8) {
+      this.tp = null;
+      return [[0xa8]];
+    }
+    if (op > 0x3) return []; // ACK do leitor
+    const out = op <= 0x1 ? [[0xb0 | ((b[0] + 1) & 0x0f)]] : [];
+    const kwp = b.slice(3, 3 + ((b[1] << 8) | b[2]));
+    const pacotes = this._pacotes(this._kwp(kwp));
+    if (this.repetir && kwp[0] === 0x1a) pacotes.push(pacotes[pacotes.length - 1]);
+    return [...out, ...pacotes];
+  }
+
+  _pacotes(msg) {
+    const dados = [msg.length >> 8, msg.length & 0xff, ...msg];
+    const pacotes = [];
+    for (let i = 0; i < dados.length; i += 7) {
+      const ultimo = i + 7 >= dados.length;
+      pacotes.push([(ultimo ? 0x10 : 0x20) | this.tp.seq, ...dados.slice(i, i + 7)]);
+      this.tp.seq = (this.tp.seq + 1) & 0x0f;
+    }
+    return pacotes;
+  }
+
+  _kwp(k) {
+    const chave = k.map(hex2).join('');
+    if (chave === '1089') return [0x50, 0x89];
+    if (chave === '1A9B') return [0x5a, 0x9b, ...bytesDe('DEMO-000-000 CAMBIO DEMO   H00 0000'), 0x00, 0x00];
+    if (chave === '1802FF00') return [0x58, 0x01, 0x17, 0x5f, 0x24];
+    if (chave === '2101') return [0x61, 0x01, 0x01, 0xc8, 0x13, 0x05, 0x0a, 0x96, 0x06, 0x64, 0x8b, 0x07, 0x64, 0x00];
+    if (chave === '2102') return [0x61, 0x02, 0x10, 0x01, 0x05, 0x25, 0x00, 0x02, 0x14, 0x80, 0x90, 0x08, 0x0a, 0x01];
+    if (k[0] === 0x21) return [0x7f, 0x21, 0x31];
+    if (k[0] === 0x3e) return [0x7e];
+    return [0x7f, k[0] ?? 0, 0x11];
+  }
+}

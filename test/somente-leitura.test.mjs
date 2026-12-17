@@ -1,0 +1,60 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ComandoBloqueado, exigirSomenteLeitura } from '../src/somente-leitura.js';
+import { ELM } from '../src/elm.js';
+import { TransporteDemo } from '../src/demo-carro.js';
+
+const passa = (cmd, ctx) => assert.equal(exigirSomenteLeitura(cmd, ctx), true, `${cmd} (${ctx}) deveria passar`);
+const barra = (cmd, ctx) => assert.throws(() => exigirSomenteLeitura(cmd, ctx), ComandoBloqueado, `${cmd} (${ctx}) deveria ser bloqueado`);
+
+test('comandos de leitura passam', () => {
+  for (const c of ['ATZ', 'ATE0', 'ATH1', 'ATSP0', 'ATDPN', 'ATRV', 'ATSH7E1', 'ATCRA7E9', 'ATCRA', 'ATCAF0', 'ATST19']) passa(c, 'obd');
+  for (const c of ['0100', '010C', '03', '07', '0A', '0902', '090A']) passa(c, 'obd');
+  for (const c of ['22F187', '22 F1 89', '1902FF', '3E00']) passa(c, 'uds');
+  passa('02 C0 00 10 00 03 01', 'tp20-abrir');
+  for (const c of ['A0 0F 8A FF 32 FF', 'A3', 'A8', 'B1', 'BF', '10 00 02 10 89', '11 00 02 1A 9B', '12 00 04 18 02 FF 00', '13 00 02 21 05']) passa(c, 'tp20');
+});
+
+test('apagar falhas é bloqueado em qualquer caminho', () => {
+  barra('04', 'obd'); // OBD: apagar falhas
+  barra('14FFFFFF', 'uds'); // UDS: apagar falhas
+  barra('14 00 03 14 FF 00', 'tp20'); // KWP dentro do TP2.0: apagar falhas
+  barra('10 00 03 14 FF 00', 'tp20');
+});
+
+test('gravação, codificação, atuadores, segurança e programação são bloqueados', () => {
+  barra('08 01', 'obd');
+  for (const c of ['2EF19800', '2F0001', '3101FF00', '2701', '1003', '1002', '1101', '2801', '3400', '8502']) barra(c, 'uds');
+  for (const c of ['10 00 02 10 85', '10 00 02 10 86', '10 00 03 31 B8 00', '10 00 02 3B 9A', '10 00 03 30 01 00', '10 00 02 27 01']) barra(c, 'tp20');
+});
+
+test('comandos perigosos do próprio adaptador são bloqueados', () => {
+  for (const c of ['ATPP 0C SV 23', 'ATPP0CON', 'AT@3 ABC', 'ATBRD 23', 'ATMA', 'ATWM 81 10 F1 3E', 'ATXYZ']) barra(c, 'obd');
+});
+
+test('canal TP2.0 só com o câmbio (02) e no formato exato', () => {
+  barra('01 C0 00 10 00 03 01', 'tp20-abrir'); // motor
+  barra('02 C0 00 10 00 03 02', 'tp20-abrir');
+  barra('02 C0 00 10 00 03', 'tp20-abrir');
+});
+
+test('tamanho declarado precisa bater com o pedido', () => {
+  barra('10 00 05 10 89', 'tp20');
+  barra('10 00 01 10 89', 'tp20');
+  barra('10 00 02 21', 'tp20');
+});
+
+test('contexto errado não abre brecha', () => {
+  barra('1A9B', 'obd'); // KWP não passa como OBD
+  barra('0100', 'tp20');
+  barra('0100', 'qualquer');
+});
+
+test('o ELM recusa ANTES de mandar ao adaptador', async () => {
+  const t = new TransporteDemo({ atraso: 0 });
+  const elm = new ELM(t);
+  await assert.rejects(elm.enviar('04'), ComandoBloqueado);
+  await assert.rejects(elm.enviar('14FF00', { ctx: 'uds' }), ComandoBloqueado);
+  assert.equal(t.escritas.length, 0, 'nada pode ter saído para o adaptador');
+  assert.equal(elm.log.filter((e) => e.dir === 'x').length, 2);
+});
