@@ -3,7 +3,7 @@
 // v3: o teste do adaptador diz quais comandos ele finge; os passos que dependem deles são pulados.
 import {
   PROTOCOLOS, analisar, ascii, ehCAN, ehCAN11, hex2, hexBytes, lerBlocoKWP, lerDTCs, lerDTCsKWP, lerDTCsUDS, lerPID, lerRecusa,
-  lerStatus, lerTextoModo9, mensagens,
+  lerStatus, lerTextoModo9, mensagens, pedacoModo9,
 } from './protocolo.js';
 import { TempoEsgotado } from './elm.js';
 import { sondarTP20 } from './tp20.js';
@@ -65,9 +65,21 @@ export async function ligarCarro(elm) {
 
 export async function lerOBD(elm, proto) {
   const can = ehCAN(proto);
-  const o = { modulos: {}, falhas: [], vin: null, calibracao: null, instantaneo: [], ausentes: [] };
+  const o = { modulos: {}, falhas: [], vin: null, calibracao: null, instantaneo: [], ausentes: [], cortadas: [] };
   const mod = (id) => (o.modulos[id] ??= { id, papel: PAPEL[id] ?? 'papel desconhecido', nome: null, status: null });
   const pedir = async (cmd) => mensagens(await tentar(elm, cmd, { timeout: 6000 }), proto);
+  // v3.1: resposta cortada (faltou pedaço da mensagem longa) vira AUSENTE, com o que chegou à vista.
+  const cortada = (id, oque, chegou, falhas = false) => {
+    o.cortadas.push({ id, oque, chegou, falhas });
+    o.ausentes.push(`${oque} do ${id}: a resposta veio cortada (chegou só ${chegou}); repita a leitura`);
+  };
+  const texto9 = (r, oque) => {
+    const [id, lista] = [...r.porId][0] ?? [];
+    const valor = lerTextoModo9(lista, can);
+    const pedaco = pedacoModo9(lista, can);
+    if (!valor && pedaco !== null) cortada(id, oque, `"${pedaco}…"`);
+    return valor;
+  };
 
   const st = await pedir('0101');
   for (const [id, lista] of st.porId) mod(id).status = lerStatus(lista[0]);
@@ -79,18 +91,26 @@ export async function lerOBD(elm, proto) {
       mod(id);
       for (const m of lista) {
         if (m[0] !== 0x40 + parseInt(modo, 16)) continue;
+        if (m.incompleta) {
+          cortada(id, `falhas ${tipo}s (modo ${modo})`, `"${hexBytes(m)}"`, true); // lista pela metade não é lista
+          continue;
+        }
         for (const d of lerDTCs(m, can)) o.falhas.push({ id, tipo, ...d });
       }
     }
   }
 
   const vin = await pedir('0902');
-  o.vin = lerTextoModo9([...vin.porId.values()][0], can);
-  if (!o.vin) o.ausentes.push('chassi (VIN) pelo OBD');
+  o.vin = texto9(vin, 'chassi (VIN, 09 02)');
+  if (!o.vin && !o.cortadas.some((c) => c.oque.startsWith('chassi'))) o.ausentes.push('chassi (VIN) pelo OBD');
   const cal = await pedir('0904');
-  o.calibracao = lerTextoModo9([...cal.porId.values()][0], can);
+  o.calibracao = texto9(cal, 'calibração (09 04)');
   const nomes = await pedir('090A');
-  for (const [id, lista] of nomes.porId) mod(id).nome = lerTextoModo9(lista, can);
+  for (const [id, lista] of nomes.porId) {
+    mod(id).nome = lerTextoModo9(lista, can);
+    const pedaco = pedacoModo9(lista, can);
+    if (!mod(id).nome && pedaco !== null) cortada(id, 'nome do módulo (09 0A)', `"${pedaco}…"`);
+  }
   if (!nomes.porId.size) o.ausentes.push('nome dos módulos (09 0A)');
 
   for (const pid of ['0105', '010C', '0142']) {
@@ -258,7 +278,7 @@ const pulo = (t, ...ids) => `pulado: o adaptador finge ${lista(fingidos(t, ...id
 
 export async function lerTudo(elm, { aoPasso = () => {}, demo = false } = {}) {
   const r = {
-    versao: 3,
+    versao: '3.1',
     quando: new Date().toISOString(),
     demo,
     passos: PASSOS.map((nome) => ({ nome, estado: 'espera', detalhe: '' })),

@@ -7,14 +7,22 @@
 //   como o adaptador do teste real de 18/12/2026.
 // motorK: o motor também atende pela linha K no endereço 01 (padrão: só com cambio 'linhaK').
 // cambioOBD: o câmbio responde ao OBD padrão em 7E9 (padrão sim; no carro real do Luiz, não).
+// corta: pedidos (ex. ['0904']) cuja resposta longa chega cortada: o primeiro quadro duas vezes e nenhum
+//   dos seguintes, como o clone fez com a calibração no teste real de 18/12/2026.
+// falhasMotor: códigos do motor no modo 03 (2 bytes cada); padrão [[0x07, 0x00]] = P0700.
 import { hex2 } from './protocolo.js';
 
 const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
 const deHex = (s) => s.match(/../g).map((x) => parseInt(x, 16));
 
 export class TransporteDemo {
-  constructor({ atraso = 20, repetir = true, cambio = 'linhaK', adaptador = 'bom', finge = null, motorK = null, cambioOBD = true } = {}) {
+  constructor({
+    atraso = 20, repetir = true, cambio = 'linhaK', adaptador = 'bom', finge = null, motorK = null, cambioOBD = true,
+    corta = [], falhasMotor = [[0x07, 0x00]],
+  } = {}) {
     this.cambioOBD = cambioOBD;
+    this.corta = new Set(corta);
+    this.falhasMotor = falhasMotor;
     this.nome = adaptador === 'clone' ? 'Carro de demonstração com adaptador clone (dados inventados)' : 'Carro de demonstração (dados inventados)';
     this.clone = adaptador === 'clone';
     this.finge = new Set(finge ?? (this.clone ? ['MA', 'KW'] : []));
@@ -188,7 +196,9 @@ export class TransporteDemo {
     for (const ecu of ecus) {
       if (!this._passa(parseInt(ecu, 16))) continue;
       const msg = alvo === '7DF' ? this._obd(ecu, b) : this._fisico(ecu, b);
-      if (msg) linhas.push(...this._quadros(ecu, msg));
+      if (!msg) continue;
+      const q = this._quadros(ecu, msg);
+      linhas.push(...(q.length > 1 && this.corta.has(b.map(hex2).join('')) ? [q[0], q[0]] : q));
     }
     return linhas;
   }
@@ -224,7 +234,7 @@ export class TransporteDemo {
     const tabela = {
       '0100': motor ? [0x41, 0x00, 0xbe, 0x3f, 0xa8, 0x13] : [0x41, 0x00, 0x98, 0x18, 0x80, 0x01],
       '0101': motor ? [0x41, 0x01, 0x81, 0x07, 0x65, 0x00] : [0x41, 0x01, 0x81, 0x00, 0x00, 0x00],
-      '03': motor ? [0x43, 0x01, 0x07, 0x00] : [0x43, 0x01, 0x17, 0x5f],
+      '03': motor ? [0x43, this.falhasMotor.length, ...this.falhasMotor.flat()] : [0x43, 0x01, 0x17, 0x5f],
       '07': [0x47, 0x00],
       '0A': motor ? [0x4a, 0x00] : null,
       '0902': motor ? [0x49, 0x02, 0x01, ...bytesDe('DEMONSTRACAO00000')] : null,

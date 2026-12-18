@@ -212,7 +212,9 @@ export function textoRelatorio(r, log = []) {
     t(`- chassi (VIN): ${r.obd.vin ?? 'AUSENTE'} · calibração: ${r.obd.calibracao ?? 'AUSENTE'}`);
     t();
     t('FALHAS (OBD padrão)');
-    if (!r.obd.falhas.length) t('- nenhuma');
+    const cortouFalhas = (r.obd.cortadas ?? []).some((c) => c.falhas);
+    if (!r.obd.falhas.length) t(cortouFalhas ? '- nenhuma lida inteira: a resposta veio cortada (ver AUSENTE)' : '- nenhuma');
+    else if (cortouFalhas) t('- ATENÇÃO: outra resposta de falhas veio cortada (ver AUSENTE)');
     for (const f of r.obd.falhas) t(`- ${f.id} ${f.tipo}: ${linhaFalha(f.codigo)}`);
     t();
     t('VALORES NA HORA DA LEITURA');

@@ -9,6 +9,15 @@ import { cambioRespondeu, codigosLidos, memoriaCambio, pistas, textoRelatorio } 
 import { comprovado, cumpre, fingidos } from './adaptador.js';
 import { descrever } from './codigos.js';
 
+// Demonstrações pelo endereço (?demo=...). Todos os dados são inventados.
+const DEMOS = {
+  clone: { adaptador: 'clone' },
+  cortado: {
+    adaptador: 'clone', finge: ['MA', 'CRA', 'CFCM', 'CAF0', 'KW'], cambioOBD: false,
+    corta: ['0904', '03'], falhasMotor: [[0x01, 0x00], [0x01, 0x01], [0x01, 0x02], [0x01, 0x03]],
+  },
+};
+
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const SIMB = { ok: '✓', nada: '–', pulado: '–', falhou: '✗', alerta: '!', rodando: '✱', espera: '○' };
@@ -100,7 +109,7 @@ async function conectar(tipo) {
   transporte = null;
   elm = null;
   try {
-    if (tipo === 'demo') transporte = new TransporteDemo(params.get('demo') === 'clone' ? { adaptador: 'clone' } : {});
+    if (tipo === 'demo') transporte = new TransporteDemo(DEMOS[params.get('demo')] ?? {});
     else {
       if (!temSerial()) {
         estado('Este navegador não tem a porta serial. Use o Chrome no Android (137 ou mais novo), ou teste a demonstração.', 'erro');
@@ -199,9 +208,12 @@ function mostrarResultado(r) {
       })),
     ),
   ];
+  const cortouFalhas = (r.obd?.cortadas ?? []).some((c) => c.falhas);
   if (!linhas.length) {
     const vazio = !r.protocolo?.ok
       ? 'A leitura não chegou ao carro.'
+      : cortouFalhas
+        ? 'Falhas do motor: a resposta veio cortada, então a lista está AUSENTE. Leia de novo.'
       : memoriaCambio(r)
         ? 'Nenhuma falha guardada no motor nem no câmbio.'
         : cambioRespondeu(r)
@@ -226,6 +238,7 @@ function mostrarResultado(r) {
       t.append(tr);
     }
     $('falhas').replaceChildren(t);
+    if (cortouFalhas) $('falhas').append(el('p', 'vazio', 'Atenção: uma resposta de falhas veio cortada. Pode haver mais falhas: leia de novo.'));
   }
 
   const itens = [];
@@ -430,8 +443,9 @@ if (temSerial()) {
 }
 
 atualizarBotoes();
-if (['1', 'clone'].includes(params.get('demo'))) {
-  // demo=clone usa um adaptador que finge comandos; auto=1 lê sozinho; vivo=1 liga o ao vivo do motor
+if (['1', ...Object.keys(DEMOS)].includes(params.get('demo'))) {
+  // demo=clone usa um adaptador que finge comandos; demo=cortado, o clone do teste real (finge 5 de 6) com
+  // respostas longas cortadas (calibração e 4 falhas do motor); auto=1 lê sozinho; vivo=1 liga o ao vivo do motor
   // por 3 s; cambio=1 liga o do câmbio por 9 s (testes de tela)
   conectar('demo')
     .then(() => (params.get('auto') === '1' ? lerTudoUI() : null))

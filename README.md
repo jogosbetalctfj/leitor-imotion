@@ -16,7 +16,7 @@ Site para ler o módulo do câmbio automatizado **I-Motion (ASG)** com um adapta
 | 6 | Opcional: **Câmbio ao vivo pela rede**, com motor ligado, freio de mão puxado e pé firme no freio, mexendo a alavanca N → D → N → R → N. |
 | 7 | Tocar em **Copiar relatório** e colar na conversa com o Claude. |
 
-Sem o carro: **Testar sem o carro (demonstração)**, ou abra o endereço com `?demo=1`. Com `?demo=clone`, a demonstração usa um adaptador que finge comandos, como o do teste real. Na demonstração tudo é inventado.
+Sem o carro: **Testar sem o carro (demonstração)**, ou abra o endereço com `?demo=1`. Com `?demo=clone`, a demonstração usa um adaptador que finge comandos. Com `?demo=cortado`, usa o clone do teste real (finge 5 de 6 comandos) e corta as respostas longas. Na demonstração tudo é inventado.
 
 ## Versão 3: o teste do próprio adaptador
 
@@ -32,6 +32,10 @@ No teste real de 18/12/2026, o adaptador respondeu "OK" ao comando de escuta (AT
 | ATKW (palavras-chave) | Deve mostrar "1:xx 2:xx". | Responde "OK". |
 
 Os passos que dependem de um comando fingido são pulados, com o motivo escrito. Se o adaptador finge o ATMA mas cumpre o filtro e o modo cru, a escuta vai **de carona**: o pedido 01 00 sai com o filtro em 0x440 (depois 0x540), e o que o câmbio estiver mandando ao painel passa pelo filtro enquanto o adaptador espera.
+
+## Versão 3.1: resposta cortada vira AUSENTE
+
+No teste real de 18/12/2026, o adaptador mandou só o começo da calibração do motor (o primeiro quadro, duas vezes) e a versão 3 mostrou esse pedaço ("032") como se fosse o valor inteiro. Na 3.1, mensagem longa que chega cortada (faltou quadro, ou quadro fora de ordem) não vira valor: o relatório diz AUSENTE e mostra o pedaço que chegou. Lista de falhas cortada também não aparece pela metade: o site avisa e pede para ler de novo.
 
 ## O que ele tenta ler
 

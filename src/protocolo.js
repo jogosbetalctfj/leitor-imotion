@@ -106,7 +106,8 @@ export function montarMensagens(quadros, protocolo = '6') {
       p.seq++;
       p.dados.push(...b.slice(1));
       if (p.dados.length >= p.total) {
-        add(id, p.dados.slice(0, p.total));
+        const m = p.dados.slice(0, p.total);
+        add(id, p.furo ? Object.assign(m, { incompleta: true }) : m); // faltou quadro no meio: bytes fora do lugar
         parciais.delete(id);
       }
     }
@@ -172,11 +173,18 @@ export function lerStatus(msg) {
 export const ascii = (b) => String.fromCharCode(...Array.from(b).filter((c) => c >= 0x20 && c <= 0x7e)).trim();
 
 // Modo 09 (VIN, calibração, nome do módulo). Linha K manda em pedaços numerados.
+// Mensagem cortada (faltou quadro) não vira valor: é AUSENTE. O pedaço que chegou sai em pedacoModo9.
 export function lerTextoModo9(lista, can = true) {
   if (!lista?.length) return null;
-  if (can) return ascii(lista[0].slice(3)) || null;
+  if (can) return lista[0].incompleta ? null : ascii(lista[0].slice(3)) || null;
   const pedacos = lista.filter((m) => m[0] === 0x49).sort((x, y) => x[2] - y[2]);
   return ascii(pedacos.flatMap((m) => m.slice(3))) || null;
+}
+
+// O que chegou de uma resposta do modo 09 cortada (null se veio inteira), para o relatório mostrar.
+export function pedacoModo9(lista, can = true) {
+  const m = lista?.[0];
+  return can && m?.incompleta ? ascii(m.slice(3)) : null;
 }
 
 // KWP2000 da VW: blocos de medição (61), falhas (58), recusas (7F).
