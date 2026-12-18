@@ -2,11 +2,11 @@
 import { ELM } from './elm.js';
 import { TransporteSerial, temSerial } from './transporte.js';
 import { TransporteDemo } from './demo-carro.js';
-import { PASSOS, criarAoVivo, lerTudo, paraCSV } from './leitura.js';
+import { PASSOS, PASSOS_TESTE, criarAoVivo, lerTudo, paraCSV, testarSoAdaptador } from './leitura.js';
+import { criarAoVivoBlocos, csvAoVivo, fonteAoVivo, linhasAoVivo } from './gravacao.js';
 import { criarAoVivoCambio } from './escuta.js';
-import { ehCAN11 } from './protocolo.js';
 import { cambioRespondeu, codigosLidos, memoriaCambio, pistas, textoRelatorio } from './relatorio.js';
-import { comprovado, cumpre, fingidos } from './adaptador.js';
+import { fingidos } from './adaptador.js';
 import { descrever } from './codigos.js';
 
 // Demonstrações pelo endereço (?demo=...). Todos os dados são inventados.
@@ -16,6 +16,8 @@ const DEMOS = {
     adaptador: 'clone', finge: ['MA', 'CRA', 'CFCM', 'CAF0', 'KW'], cambioOBD: false,
     corta: ['0904', '03'], falhasMotor: [[0x01, 0x00], [0x01, 0x01], [0x01, 0x02], [0x01, 0x03]],
   },
+  // v4: a tomada não mostra a rede do câmbio; ele só fala pelo diagnóstico (TP2.0)
+  diag: { cambio: 'tp20', semRedeCambio: true, cambioOBD: false },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -65,23 +67,19 @@ async function manterTelaAcesa(ligar) {
   }
 }
 
-// Como escutar o câmbio com este adaptador: 'ma' (ATMA), 'carona' (pedido OBD com filtro) ou null (não dá).
-function modoEscuta(r) {
-  const t = r?.testeAdaptador;
-  if (!t) return 'ma';
-  if (cumpre(t, 'MA') && !(r.escuta?.naoEscuta && r.escuta?.modo === 'ma')) return 'ma';
-  if (comprovado(t, 'CRA', 'CAF0')) return 'carona';
-  return null;
-}
-
 function atualizarBotoes() {
   const rodandoMotor = Boolean(vivo?.ligado);
   const rodandoCambio = Boolean(vivoCambio?.ligado);
   const rodando = rodandoMotor || rodandoCambio;
   const leu = Boolean(elm && resultado?.protocolo?.ok);
+  const fonte = fonteAoVivo(resultado);
   $('bt-ler').disabled = !elm || ocupado || rodando;
+  $('bt-testar').disabled = !elm || ocupado || rodando;
   $('bt-vivo').disabled = !leu || ocupado || rodandoCambio;
-  $('bt-cambio').disabled = !leu || !ehCAN11(resultado?.protocolo?.numero) || !modoEscuta(resultado) || ocupado || rodandoMotor;
+  $('bt-cambio').disabled = !leu || !fonte.tipo || ocupado || (rodandoMotor && !rodandoCambio);
+  $('bt-marcar').disabled = !rodandoCambio;
+  $('bt-csv-cambio').disabled = rodandoCambio || !vivoCambio?.mudancas?.length;
+  $('fonte-cambio').textContent = !resultado ? '' : fonte.tipo ? `Caminho: ${fonte.texto}.` : `Indisponível: ${fonte.motivo}.`;
   for (const id of ['bt-copiar', 'bt-baixar', 'bt-json']) $(id).disabled = !resultado;
   $('bt-csv').disabled = !vivo?.amostras.length || rodandoMotor;
   for (const id of ['bt-conectar', 'bt-todos', 'bt-demo']) $(id).disabled = ocupado || rodando;
@@ -151,8 +149,32 @@ function bloco(rotulo, grande, pequeno, alerta = false) {
 
 const campo = (c) => ('valor' in c ? `${num(c.valor, 2)} ${c.un}` : `tipo ${hex2(c.tipo)} (a=${c.a}, b=${c.b})`);
 
-function mostrarResultado(r) {
+// v4: resultado do teste rápido do adaptador (fica ou devolve).
+function mostrarTesteAdaptador(r) {
   $('resultado').hidden = false;
+  const vd = r.veredito;
+  const a = r.adaptador;
+  const ta = r.testeAdaptador;
+  const v = a?.tensao;
+  $('resumo').replaceChildren(
+    bloco('Veredito', vd.titulo, vd.texto, vd.aprovado === false),
+    bloco('Adaptador', a?.versao ?? '—', a?.chip ? `chip: ${[a.chip.firmware, a.chip.hardware].filter(Boolean).join(' · ')}` : 'sem comandos ST (normal no ELM327)'),
+    bloco('Tensão', typeof v === 'number' ? `${num(v)} V` : '—', 'na tomada OBD', typeof v === 'number' && v < 12.5),
+  );
+  $('falhas').replaceChildren(el('p', 'vazio', 'Não lidas: este foi só o teste do adaptador. Use "Ler tudo" para ler o carro.'));
+  const ul = el('ul', 'pistas');
+  const minuscula = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+  for (const x of ta?.testes ?? []) ul.append(el('li', '', `${x.cumpre === true ? '✓' : x.cumpre === false ? '✗' : '?'} ${x.comando} · ${minuscula(x.nome)}: ${x.detalhe}`));
+  if (!ta) ul.append(el('li', '', vd.texto));
+  $('titulo-cambio').textContent = 'O que o adaptador fez';
+  $('cambio').replaceChildren(ul);
+  $('pistas').replaceChildren(el('li', '', vd.aprovado ? 'Adaptador aprovado: agora rode o "Ler tudo".' : vd.aprovado === false ? 'Com este adaptador o câmbio não vai ser lido de verdade.' : 'Sem conclusão: confira a ignição e rode de novo.'));
+}
+
+function mostrarResultado(r) {
+  if (r.soAdaptador) return mostrarTesteAdaptador(r);
+  $('resultado').hidden = false;
+  $('titulo-cambio').textContent = 'O que o câmbio respondeu';
   const mods = Object.values(r.obd?.modulos ?? {});
   const codigos = [...new Set(codigosLidos(r))];
   const cambioOBD = r.obd?.modulos?.['7E9'] ?? r.obd?.modulos?.['18'];
@@ -337,6 +359,29 @@ async function lerTudoUI() {
   if (resultado && !params.has('auto')) $('resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+async function testarAdaptadorUI() {
+  if (!elm || ocupado) return;
+  ocupado = true;
+  atualizarBotoes();
+  manterTelaAcesa(true);
+  desenharPassos(PASSOS_TESTE.map((nome) => ({ nome, estado: 'espera', detalhe: '' })));
+  estado('Testando o adaptador…', '', 'estado-leitura');
+  try {
+    resultado = await testarSoAdaptador(elm, { demo: transporte.demo, aoPasso: (_i, _p, r) => desenharPassos(r.passos) });
+    resultado.logAte = elm.log.length;
+    mostrarResultado(resultado);
+    $('texto-relatorio').textContent = textoAtual();
+    const vd = resultado.veredito;
+    estado(`${vd.titulo}: ${vd.texto}.`, vd.aprovado ? 'ok' : vd.aprovado === false ? 'erro' : 'aviso', 'estado-leitura');
+  } catch (e) {
+    estado(`Erro no teste: ${e.message}`, 'erro', 'estado-leitura');
+  }
+  ocupado = false;
+  manterTelaAcesa(false);
+  atualizarBotoes();
+  if (resultado && !params.has('teste')) $('resultado').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 async function alternarVivo() {
   if (vivo?.ligado) return vivo.parar();
   vivo = criarAoVivo(elm, resultado.protocolo.numero, {
@@ -373,42 +418,79 @@ function mostrarEstadoCambio(e) {
   por('embreagem', g2 ? (g2.luzEmbreagem ? 'ACESA' : 'apagada') : '—', Boolean(g2?.luzEmbreagem));
 }
 
+// Linha do tempo: mudanças da rede ou dos blocos, e as marcas da pessoa.
 function mostrarMudancas(mudancas) {
+  const linhas = linhasAoVivo(mudancas);
   $('mudancas').replaceChildren(
-    ...mudancas.map((m) => {
-      const g1 = m.estado.getriebe1;
-      const li = el('li');
-      const txt = g1 ? `alavanca ${g1.alavanca} · marcha ${g1.marcha} · emergência: ${g1.emergencia}${g1.falhaGuardada ? ' · falha guardada' : ''}` : 'só a mensagem 0x540';
+    ...mudancas.map((m, i) => {
+      const l = linhas[i];
+      const g1 = m.estado?.getriebe1;
       const alerta = g1 && (g1.falhaGuardada || ![0, 5, 6, 7].includes(g1.emergenciaCodigo));
+      const li = el('li', m.marca ? 'marca' : '');
+      const txt = m.marca ? `MARCA: ${l.texto}` : m.bloco !== undefined ? `${l.oque}: ${l.texto}` : l.texto;
       li.append(el('span', 't', `${num(m.s)} s`), el('span', alerta ? 'alerta' : '', txt));
       return li;
     }),
   );
 }
 
+function mostrarBlocos(atual) {
+  $('blocos-vivo').replaceChildren(
+    ...[...atual].map(([n, texto]) => {
+      const d = el('div', 'bloco-vivo');
+      d.append(el('span', 'rotulo', `Bloco ${String(n).padStart(3, '0')}`), el('span', 'campos', texto));
+      return d;
+    }),
+  );
+}
+
 async function alternarCambio() {
   if (vivoCambio?.ligado) return vivoCambio.parar();
-  vivoCambio = criarAoVivoCambio(elm, {
-    modo: modoEscuta(resultado),
-    aoEstado: (e, semNada) => {
-      mostrarEstadoCambio(e);
-      mostrarMudancas(vivoCambio.mudancas);
-      if (semNada >= 3) estado('Nenhuma mensagem do câmbio (0x440/0x540) chegou. Motor ligado? Se continuar assim, pare e copie o relatório.', 'aviso', 'estado-cambio');
-      else if (e) estado('Escutando o câmbio…', 'ok', 'estado-cambio');
-    },
-  });
-  estado('Escutando o câmbio…', '', 'estado-cambio');
+  const fonte = fonteAoVivo(resultado);
+  if (!fonte.tipo) return;
+  const porBlocos = fonte.tipo !== 'rede';
+  $('blocos-vivo').hidden = !porBlocos;
+  $('mostradores-cambio').hidden = porBlocos;
+  $('mudancas').replaceChildren();
+  if (porBlocos) {
+    const atual = new Map();
+    vivoCambio = criarAoVivoBlocos(elm, fonte, {
+      aoAmostra: (a) => {
+        atual.set(a.bloco, a.texto);
+        mostrarBlocos(atual);
+        mostrarMudancas(vivoCambio.mudancas);
+        estado(`Lendo os blocos do câmbio (${fonte.tipo === 'tp20' ? 'TP2.0' : 'linha K'})…`, 'ok', 'estado-cambio');
+      },
+    });
+    estado(fonte.tipo === 'tp20' ? 'Abrindo o canal com o câmbio…' : 'Chamando o câmbio pela linha K (leva uns 3 s)…', '', 'estado-cambio');
+  } else {
+    vivoCambio = criarAoVivoCambio(elm, {
+      modo: fonte.modo,
+      aoEstado: (e, semNada) => {
+        mostrarEstadoCambio(e);
+        mostrarMudancas(vivoCambio.mudancas);
+        if (semNada >= 3) estado('Nenhuma mensagem do câmbio (0x440/0x540) chegou. Motor ligado? Se continuar assim, pare e copie o relatório.', 'aviso', 'estado-cambio');
+        else if (e) estado('Escutando o câmbio…', 'ok', 'estado-cambio');
+      },
+    });
+    estado('Escutando o câmbio…', '', 'estado-cambio');
+  }
   const rodando = vivoCambio.iniciar();
   $('bt-cambio').textContent = 'Parar';
   manterTelaAcesa(true);
   atualizarBotoes();
   try {
     await rodando;
-    estado(`Parado. ${vivoCambio.mudancas.length} mudança(s) guardada(s) no relatório.`, 'ok', 'estado-cambio');
+    if (vivoCambio.erro) estado(`Parou: ${vivoCambio.erro}. O que foi lido está no relatório.`, 'aviso', 'estado-cambio');
+    else estado(`Parado. ${vivoCambio.mudancas.length} mudança(s) guardada(s) no relatório.`, 'ok', 'estado-cambio');
   } catch (e) {
-    estado(`A escuta parou: ${e.message}`, 'erro', 'estado-cambio');
+    estado(`O ao vivo do câmbio parou: ${e.message}`, 'erro', 'estado-cambio');
   }
-  resultado.cambioAoVivo = { mudancas: vivoCambio.mudancas };
+  if (porBlocos) {
+    resultado.cambioAoVivoBlocos = {
+      fonte: fonte.tipo, blocos: fonte.blocos, mudancas: vivoCambio.mudancas, leituras: vivoCambio.amostras.length, erro: vivoCambio.erro,
+    };
+  } else resultado.cambioAoVivo = { mudancas: vivoCambio.mudancas };
   mostrarResultado(resultado);
   $('texto-relatorio').textContent = textoAtual();
   $('bt-cambio').textContent = 'Começar de novo';
@@ -420,6 +502,14 @@ $('bt-conectar').onclick = () => conectar('serial');
 $('bt-todos').onclick = () => conectar('todos');
 $('bt-demo').onclick = () => conectar('demo');
 $('bt-ler').onclick = lerTudoUI;
+$('bt-testar').onclick = testarAdaptadorUI;
+$('bt-marcar').onclick = () => {
+  if (!vivoCambio?.ligado) return;
+  vivoCambio.marcar('apareceu “Falha no sistema” no painel');
+  mostrarMudancas(vivoCambio.mudancas);
+  aviso('bt-marcar', 'Marcado ✓');
+};
+$('bt-csv-cambio').onclick = () => baixar(`cambio-ao-vivo-${carimbo()}.csv`, `\uFEFF${csvAoVivo(vivoCambio.mudancas)}`, 'text/csv;charset=utf-8');
 $('bt-vivo').onclick = alternarVivo;
 $('bt-cambio').onclick = alternarCambio;
 $('bt-csv').onclick = () => baixar(`ao-vivo-${carimbo()}.csv`, `\uFEFF${paraCSV(vivo.amostras)}`, 'text/csv;charset=utf-8');
@@ -447,12 +537,15 @@ if (['1', ...Object.keys(DEMOS)].includes(params.get('demo'))) {
   // demo=clone usa um adaptador que finge comandos; demo=cortado, o clone do teste real (finge 5 de 6) com
   // respostas longas cortadas (calibração e 4 falhas do motor); auto=1 lê sozinho; vivo=1 liga o ao vivo do motor
   // por 3 s; cambio=1 liga o do câmbio por 9 s (testes de tela)
+  // v4: demo=diag (câmbio só pelo diagnóstico TP2.0); teste=1 roda o teste rápido do adaptador;
+  // marcar=1 aperta Marcar aos 3 s do ao vivo do câmbio
   conectar('demo')
-    .then(() => (params.get('auto') === '1' ? lerTudoUI() : null))
+    .then(() => (params.get('teste') === '1' ? testarAdaptadorUI() : params.get('auto') === '1' ? lerTudoUI() : null))
     .then(async () => {
-      if (!resultado?.protocolo?.ok) return;
+      if (!resultado?.protocolo?.ok || resultado.soAdaptador) return;
       if (params.get('cambio') === '1') {
         const fim = alternarCambio();
+        if (params.get('marcar') === '1') setTimeout(() => $('bt-marcar').click(), 3000);
         setTimeout(() => vivoCambio?.parar(), 9000);
         await fim;
       }

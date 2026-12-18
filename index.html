@@ -17,7 +17,7 @@
       </svg>
       <div>
         <h1>Leitor I-Motion</h1>
-        <p>Câmbio automatizado ASG · ELM327 Bluetooth · <b>versão 3.1</b></p>
+        <p>Câmbio automatizado ASG · ELM327 Bluetooth · <b>versão 4</b></p>
       </div>
     </div>
     <span class="selo">SÓ LEITURA</span>
@@ -50,7 +50,11 @@
     <section class="cartao">
       <h2><span class="num">2</span> Ler tudo</h2>
       <p class="nota">Leva de 1 a 3 minutos. Não desligue a ignição durante a leitura. Primeiro o site testa o próprio adaptador: clones baratos respondem "OK" a comandos que não fazem, e os testes que dependem deles são pulados.</p>
-      <button id="bt-ler" class="primario" disabled>Ler tudo</button>
+      <p class="nota">Adaptador novo? Use <b>Só testar o adaptador</b> (cerca de 30 segundos, ignição ligada): 6 de 6 = aprovado.</p>
+      <div class="botoes">
+        <button id="bt-ler" class="primario" disabled>Ler tudo</button>
+        <button id="bt-testar" class="secundario" disabled>Só testar o adaptador</button>
+      </div>
       <ol id="passos" class="passos"></ol>
       <p id="estado-leitura" class="estado"></p>
     </section>
@@ -60,34 +64,39 @@
       <div id="resumo" class="grade"></div>
       <h3>Falhas guardadas</h3>
       <div id="falhas"></div>
-      <h3>O que o câmbio respondeu</h3>
+      <h3 id="titulo-cambio">O que o câmbio respondeu</h3>
       <div id="cambio"></div>
       <h3>Pistas <small>inferência: conferir antes de agir</small></h3>
       <ul id="pistas" class="pistas"></ul>
     </section>
 
     <section class="cartao" id="cartao-cambio">
-      <h2><span class="num">4</span> Câmbio ao vivo pela rede</h2>
-      <p class="nota">O adaptador escuta o que o câmbio manda para o painel, sem mandar pedidos ao câmbio. Se ele não souber só escutar, pega carona no pedido OBD padrão de leitura (01 00), o mesmo de qualquer leitor. Liberado depois do "Ler tudo", se o adaptador conseguir escutar.</p>
+      <h2><span class="num">4</span> Câmbio ao vivo</h2>
+      <p class="nota">Liberado depois do "Ler tudo". O site usa o caminho que funcionou: <b>a rede</b> (escuta o que o câmbio manda ao painel, sem pedir nada) ou <b>o diagnóstico</b> (lê em ciclo os blocos de medição do câmbio, por TP2.0 ou linha K). Só leitura nos dois.</p>
+      <p id="fonte-cambio" class="nota fonte"></p>
       <ol class="lista">
         <li><b>Motor ligado</b>, freio de mão puxado e <b>pé firme no freio</b>. Não acelere.</li>
         <li>Aperte <b>Começar</b>.</li>
         <li>Mexa a alavanca <b>N → D → N → R → N</b>, parando 5 segundos em cada posição.</li>
+        <li>Quando aparecer <b>“Falha no sistema”</b> no painel, aperte <b>Marcar</b>.</li>
         <li>Aperte <b>Parar</b> e copie o relatório.</li>
       </ol>
-      <div class="mostradores cinco">
+      <div id="mostradores-cambio" class="mostradores cinco">
         <div class="mostrador" id="m-alavanca"><span class="rotulo">Alavanca</span><span id="c-alavanca" class="valor">—</span></div>
         <div class="mostrador" id="m-marcha"><span class="rotulo">Marcha</span><span id="c-marcha" class="valor texto">—</span></div>
         <div class="mostrador" id="m-emergencia"><span class="rotulo">Emergência</span><span id="c-emergencia" class="valor texto">—</span></div>
         <div class="mostrador" id="m-falha"><span class="rotulo">Falha guardada</span><span id="c-falha" class="valor texto">—</span></div>
         <div class="mostrador" id="m-embreagem"><span class="rotulo">Luz da embreagem</span><span id="c-embreagem" class="valor texto">—</span></div>
       </div>
+      <div id="blocos-vivo" class="blocos-vivo" hidden></div>
       <div class="botoes">
         <button id="bt-cambio" class="secundario" disabled>Começar</button>
+        <button id="bt-marcar" class="primario" disabled>Marcar: apareceu “Falha no sistema”</button>
+        <button id="bt-csv-cambio" class="fantasma" disabled>Baixar planilha do câmbio (CSV)</button>
       </div>
       <p id="estado-cambio" class="estado"></p>
       <ol id="mudancas" class="linha-tempo"></ol>
-      <p class="nota">Os sinais seguem a tabela pública da VW (plataforma PQ). Se a alavanca mostrada acompanhar o que você fez, a leitura está confirmada.</p>
+      <p class="nota">Pela rede, os sinais seguem a tabela pública da VW (plataforma PQ): se a alavanca mostrada acompanhar o que você fez, a leitura está confirmada. Pelo diagnóstico, os blocos vêm crus quando a fórmula não é conhecida (AUSENTE): o que importa é o que muda no momento da falha.</p>
     </section>
 
     <section class="cartao">

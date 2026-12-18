@@ -16,7 +16,7 @@ Site para ler o módulo do câmbio automatizado **I-Motion (ASG)** com um adapta
 | 6 | Opcional: **Câmbio ao vivo pela rede**, com motor ligado, freio de mão puxado e pé firme no freio, mexendo a alavanca N → D → N → R → N. |
 | 7 | Tocar em **Copiar relatório** e colar na conversa com o Claude. |
 
-Sem o carro: **Testar sem o carro (demonstração)**, ou abra o endereço com `?demo=1`. Com `?demo=clone`, a demonstração usa um adaptador que finge comandos. Com `?demo=cortado`, usa o clone do teste real (finge 5 de 6 comandos) e corta as respostas longas. Na demonstração tudo é inventado.
+Sem o carro: **Testar sem o carro (demonstração)**, ou abra o endereço com `?demo=1`. Com `?demo=clone`, a demonstração usa um adaptador que finge comandos. Com `?demo=cortado`, usa o clone do teste real (finge 5 de 6 comandos) e corta as respostas longas. Com `?demo=diag`, a tomada não mostra a rede do câmbio e ele só fala pelo diagnóstico (TP2.0). Na demonstração tudo é inventado.
 
 ## Versão 3: o teste do próprio adaptador
 
@@ -32,6 +32,20 @@ No teste real de 18/12/2026, o adaptador respondeu "OK" ao comando de escuta (AT
 | ATKW (palavras-chave) | Deve mostrar "1:xx 2:xx". | Responde "OK". |
 
 Os passos que dependem de um comando fingido são pulados, com o motivo escrito. Se o adaptador finge o ATMA mas cumpre o filtro e o modo cru, a escuta vai **de carona**: o pedido 01 00 sai com o filtro em 0x440 (depois 0x540), e o que o câmbio estiver mandando ao painel passa pelo filtro enquanto o adaptador espera.
+
+## Versão 4: adaptador novo e câmbio ao vivo por qualquer caminho
+
+**Só testar o adaptador** (cerca de 30 segundos, ignição ligada): roda só os 6 testes do adaptador e dá o veredito. Aprovado (cumpre os 6) = pode ficar com ele. Reprovado = finge comandos, e com ele o câmbio não vai ser lido de verdade. Se o adaptador tiver comandos ST (chip STN, como o OBDLink, ou compatível, como o vLinker), o site mostra o modelo do chip (STI e STDI, só leitura).
+
+**Câmbio ao vivo** usa o caminho que funcionou no "Ler tudo":
+
+| Caminho | Quando | O que lê |
+|---|---|---|
+| Rede | O câmbio aparece na escuta (0x440/0x540) | Alavanca, marcha, emergência, falha guardada, luz da embreagem |
+| Diagnóstico TP2.0 | A tomada não mostra a rede do câmbio, mas o canal TP2.0 abriu | Até 4 blocos de medição (21 xx), em ciclo |
+| Linha K | O câmbio respondeu pela linha K | Até 4 blocos de medição (21 xx), em ciclo |
+
+O botão **Marcar** põe na linha do tempo o momento em que aparece "Falha no sistema" no painel. A linha do tempo vai para o relatório e para uma planilha (CSV). Só pedidos de leitura: sessão padrão (10 89), identificação (1A 9B) e blocos (21 xx), os mesmos do "Ler tudo".
 
 ## Versão 3.1: resposta cortada vira AUSENTE
 

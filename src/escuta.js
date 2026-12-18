@@ -139,7 +139,8 @@ export function criarAoVivoCambio(elm, { aoEstado = () => {}, ms = 350, modo = '
           voltasSemNada = e ? 0 : voltasSemNada + 1;
           if (e) {
             const s = Math.round((Date.now() - t0) / 100) / 10;
-            if (!mudancas.length || chave(mudancas[mudancas.length - 1].estado) !== chave(e)) mudancas.push({ s, estado: e });
+            const antes = mudancas.findLast((m) => m.estado); // as marcas da pessoa não contam
+            if (!antes || chave(antes.estado) !== chave(e)) mudancas.push({ s, estado: e });
           }
           aoEstado(e, voltasSemNada);
         }
@@ -148,6 +149,10 @@ export function criarAoVivoCambio(elm, { aoEstado = () => {}, ms = 350, modo = '
         await tentar(elm, 'ATAR');
         await tentar(elm, 'ATCAF1');
       }
+    },
+    // v4: a pessoa marca o momento (ex.: apareceu "Falha no sistema" no painel).
+    marcar(texto) {
+      mudancas.push({ s: Math.round((Date.now() - t0) / 100) / 10, marca: texto });
     },
     parar() {
       ligado = false;

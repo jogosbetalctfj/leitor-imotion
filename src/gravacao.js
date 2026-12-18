@@ -1,0 +1,187 @@
+// v4: câmbio ao vivo por qualquer caminho que funcionou no "Ler tudo", com marcador do momento da falha.
+// - 'rede': o que o câmbio manda ao painel (0x440/0x540), pela escuta (ver escuta.js).
+// - 'tp20' ou 'linhaK': pelo DIAGNÓSTICO, lendo em ciclo os blocos de medição do câmbio (21 xx).
+//   Serve quando a tomada OBD não mostra a rede do câmbio (por exemplo, se o painel faz de portão).
+// Só leitura: sessão padrão (10 89), identificação (1A 9B) e blocos de medição (21 xx), como no "Ler tudo".
+import { CanalTP20 } from './tp20.js';
+import { analisar, ehCAN11, hex2, hexBytes, lerBlocoKWP } from './protocolo.js';
+import { TempoEsgotado } from './elm.js';
+import { comprovado, cumpre, fingidos } from './adaptador.js';
+import { lista, voltarAoNormal } from './leitura.js';
+
+async function tentar(elm, cmd, opcoes) {
+  try {
+    return await elm.enviar(cmd, opcoes);
+  } catch (e) {
+    if (e instanceof TempoEsgotado) return '';
+    throw e;
+  }
+}
+
+const num = (x) => (typeof x === 'number' ? x.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : String(x));
+
+// Um campo de bloco de medição: valor com unidade, ou o tipo cru quando a fórmula não é conhecida.
+export const textoCampo = (c) => ('valor' in c ? `${num(c.valor)} ${c.un}` : `tipo ${hex2(c.tipo)} (a=${c.a} b=${c.b})`);
+
+// Como escutar o câmbio com este adaptador: 'ma' (ATMA), 'carona' (pedido OBD com filtro) ou null (não dá).
+export function modoEscuta(r) {
+  const t = r?.testeAdaptador;
+  if (!t) return 'ma';
+  if (cumpre(t, 'MA') && !(r.escuta?.naoEscuta && r.escuta?.modo === 'ma')) return 'ma';
+  if (comprovado(t, 'CRA', 'CAF0')) return 'carona';
+  return null;
+}
+
+// Até 4 blocos que responderam no "Ler tudo", em ordem.
+const escolher = (blocos) => blocos.map((b) => b.bloco).slice(0, 4);
+
+// Qual caminho usar no câmbio ao vivo, a partir do resultado do "Ler tudo".
+export function fonteAoVivo(r) {
+  if (!r?.protocolo?.ok || r.soAdaptador) return { tipo: null, motivo: 'faça o "Ler tudo" primeiro' };
+  if (r.escuta?.cambio && modoEscuta(r)) {
+    return { tipo: 'rede', modo: modoEscuta(r), texto: 'pela rede: o que o câmbio manda ao painel (0x440/0x540)' };
+  }
+  if (r.tp20?.abriu && r.tp20.blocos?.length) {
+    return { tipo: 'tp20', blocos: escolher(r.tp20.blocos), texto: 'pelo diagnóstico (TP2.0): blocos de medição do câmbio' };
+  }
+  if (r.linhaK?.identificacao && r.linhaK.blocos?.length) {
+    return {
+      tipo: 'linhaK', baud: r.linhaK.baud === 9600 ? 96 : 10, blocos: escolher(r.linhaK.blocos),
+      texto: 'pela linha K: blocos de medição do câmbio',
+    };
+  }
+  if (ehCAN11(r.protocolo.numero) && modoEscuta(r)) {
+    return {
+      tipo: 'rede', modo: modoEscuta(r), tentativa: true,
+      texto: 'pela rede (no "Ler tudo" o câmbio não apareceu: tente com o motor ligado)',
+    };
+  }
+  const t = r.testeAdaptador;
+  if (t?.tipo === 'clone') {
+    return { tipo: null, motivo: `o adaptador finge ${lista(fingidos(t, ...t.falsos))}: com ele não dá para ver o câmbio ao vivo` };
+  }
+  return { tipo: null, motivo: 'o câmbio não respondeu por nenhum caminho (rede, TP2.0 e linha K)' };
+}
+
+// Câmbio ao vivo pelos blocos de medição. fonte = fonteAoVivo(r) com tipo 'tp20' ou 'linhaK'.
+// Guarda cada mudança de cada bloco, e as marcas que a pessoa põe ("apareceu Falha no sistema").
+export function criarAoVivoBlocos(elm, fonte, { aoAmostra = () => {} } = {}) {
+  let ligado = false;
+  let erro = null;
+  const t0 = Date.now();
+  const agora = () => Math.round((Date.now() - t0) / 100) / 10;
+  const amostras = [];
+  const mudancas = [];
+  const ultimo = new Map();
+
+  const registrar = (n, m) => {
+    const bl = lerBlocoKWP(m);
+    if (!bl || bl.bloco !== n) return false;
+    const texto = bl.campos.map(textoCampo).join(' · ');
+    const a = { s: agora(), bloco: n, texto, bruto: hexBytes(m) };
+    amostras.push(a);
+    if (amostras.length > 5000) amostras.shift();
+    if (ultimo.get(n) !== texto) {
+      ultimo.set(n, texto);
+      mudancas.push({ s: a.s, bloco: n, texto });
+    }
+    aoAmostra(a);
+    return true;
+  };
+
+  // Lê os blocos em ciclo até parar. Seis recusas seguidas = o câmbio parou de responder.
+  const ciclo = async (pedir) => {
+    let seguidas = 0;
+    while (ligado) {
+      for (const n of fonte.blocos) {
+        if (!ligado) break;
+        if (registrar(n, await pedir(n))) seguidas = 0;
+        else if (++seguidas >= 6) throw new Error('o câmbio parou de responder aos blocos');
+      }
+    }
+  };
+
+  async function porTP20() {
+    const c = new CanalTP20(elm, 0x02);
+    try {
+      const canal = await c.abrir();
+      if (!canal.ok) throw new Error(canal.motivo);
+      await c.pedir([0x10, 0x89]);
+      await ciclo((n) => c.pedir([0x21, n]));
+    } finally {
+      if (c.m) {
+        try {
+          await c.fechar();
+        } catch {
+          /* canal já caiu */
+        }
+      }
+      try {
+        await c.restaurar();
+      } catch {
+        /* o "Ler tudo" seguinte arruma (ATZ) */
+      }
+    }
+  }
+
+  async function porLinhaK() {
+    try {
+      for (const c of ['ATPC', 'ATSP4', `ATIB${fonte.baud ?? 10}`, 'ATIIA02', 'ATKW0', 'ATAL', 'ATSH8102F1']) await tentar(elm, c);
+      // o primeiro pedido faz o início lento (5 baud), cerca de 2,6 s
+      const id = analisar(await tentar(elm, '1A9B', { ctx: 'kwp', timeout: 15000 }), '4').quadros.find((x) => x.id === '02');
+      if (!id) throw new Error('o câmbio não respondeu pela linha K');
+      await ciclo(async (n) => analisar(await tentar(elm, `21${hex2(n)}`, { ctx: 'kwp', timeout: 4000 }), '4').quadros.find((x) => x.id === '02')?.bytes);
+    } finally {
+      await tentar(elm, 'ATPC');
+      await voltarAoNormal(elm);
+    }
+  }
+
+  return {
+    fonte,
+    amostras,
+    mudancas,
+    get ligado() {
+      return ligado;
+    },
+    get erro() {
+      return erro;
+    },
+    marcar(texto) {
+      mudancas.push({ s: agora(), marca: texto });
+    },
+    async iniciar() {
+      ligado = true;
+      try {
+        await (fonte.tipo === 'tp20' ? porTP20() : porLinhaK());
+      } catch (e) {
+        erro = e.message;
+      } finally {
+        ligado = false;
+      }
+    },
+    parar() {
+      ligado = false;
+    },
+  };
+}
+
+// Uma linha por mudança (rede, bloco ou marca), para o relatório e a planilha.
+export function linhasAoVivo(mudancas) {
+  return mudancas.map((m) => {
+    if (m.marca) return { s: m.s, oque: 'MARCA', texto: m.marca };
+    if (m.bloco !== undefined) return { s: m.s, oque: `bloco ${String(m.bloco).padStart(3, '0')}`, texto: m.texto };
+    const g1 = m.estado?.getriebe1;
+    const g2 = m.estado?.getriebe2;
+    const partes = [
+      g1 ? `alavanca ${g1.alavanca} · marcha ${g1.marcha} · emergência: ${g1.emergencia} · falha guardada: ${g1.falhaGuardada ? 'SIM' : 'não'}` : null,
+      g2 ? `luz da embreagem: ${g2.luzEmbreagem ? 'ACESA' : 'apagada'}` : null,
+    ].filter(Boolean);
+    return { s: m.s, oque: 'rede', texto: partes.join(' · ') || 'só a mensagem 0x540' };
+  });
+}
+
+export function csvAoVivo(mudancas) {
+  const aspas = (x) => `"${String(x).replace(/"/g, '""')}"`;
+  return ['segundos;o que;valor', ...linhasAoVivo(mudancas).map((l) => [num(l.s), aspas(l.oque), aspas(l.texto)].join(';'))].join('\r\n');
+}

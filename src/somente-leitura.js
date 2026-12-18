@@ -42,6 +42,10 @@ const AT_PERMITIDOS = [
   /^ATIB(?:10|96)$/,
 ];
 
+// v4: comandos ST (adaptadores com chip STN ou compatível): só a identificação do chip.
+// Fora: STPX (transmitir), STSBR/STBR (velocidade), STP (protocolo), STFA*/STM* e o resto.
+const ST_PERMITIDOS = [/^STI$/, /^STDI$/];
+
 // OBD-II padrão (SAE J1979): só os modos de leitura.
 // Fora: 04 (apagar falhas), 05, 08 (comandar sistemas).
 const OBD_MODOS = new Set([0x01, 0x02, 0x03, 0x06, 0x07, 0x09, 0x0a]);
@@ -114,6 +118,10 @@ export function exigirSomenteLeitura(cmd, ctx = 'obd') {
   if (n.startsWith('AT')) {
     if (AT_PERMITIDOS.some((r) => r.test(n))) return true;
     throw new ComandoBloqueado(cmd, 'comando do adaptador fora da lista');
+  }
+  if (n.startsWith('ST')) {
+    if (ST_PERMITIDOS.some((r) => r.test(n))) return true;
+    throw new ComandoBloqueado(cmd, 'comando ST fora da lista');
   }
   if (!/^(?:[0-9A-F]{2})+$/.test(n)) throw new ComandoBloqueado(cmd, 'não é hexadecimal');
   const b = hexParaBytes(n);

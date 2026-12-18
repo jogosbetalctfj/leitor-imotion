@@ -1,6 +1,7 @@
 // Relatório em texto para colar na conversa com o Claude, e as pistas (INFERÊNCIA).
 import { descrever, familia } from './codigos.js';
 import { comprovado, fingidos } from './adaptador.js';
+import { linhasAoVivo } from './gravacao.js';
 
 const lista = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`);
 
@@ -84,7 +85,7 @@ export function pistas(r) {
   }
   if (g1 && !EMERGENCIA_NORMAL.has(g1.emergenciaCodigo)) p.push(`Na rede, o câmbio indica modo de emergência: ${g1.emergencia}.`);
   for (const m of r.cambioAoVivo?.mudancas ?? []) {
-    const e = m.estado.getriebe1;
+    const e = m.estado?.getriebe1; // marcas da pessoa não têm estado
     if (e && !EMERGENCIA_NORMAL.has(e.emergenciaCodigo)) {
       p.push(`No ao vivo pela rede, aos ${num(m.s)} s, o câmbio entrou em modo de emergência (${e.emergencia}) com a alavanca em ${e.alavanca}.`);
       break;
@@ -180,6 +181,11 @@ export function textoRelatorio(r, log = []) {
   t(`Data: ${new Date(r.quando).toLocaleString('pt-BR')}`);
   t(`Origem: ${r.demo ? 'DEMONSTRAÇÃO (dados inventados)' : 'carro real'}`);
   t('Tudo abaixo é FATO lido do carro, exceto PISTAS (INFERÊNCIA) e as descrições (fonte entre colchetes).');
+  if (r.veredito) {
+    t();
+    t(`VEREDITO DO TESTE DO ADAPTADOR: ${r.veredito.titulo.toUpperCase()} · ${r.veredito.texto}`);
+    if (r.soAdaptador) t('(só o teste do adaptador: o carro não foi lido; para isso, "Ler tudo")');
+  }
   t();
   t('PASSOS');
   for (const p of r.passos) t(`- ${SIMB[p.estado] ?? '?'} ${p.nome}${p.detalhe ? `: ${p.detalhe}` : ''}`);
@@ -188,6 +194,9 @@ export function textoRelatorio(r, log = []) {
   t('ADAPTADOR');
   const a = r.adaptador;
   t(a ? `- ${a.versao ?? 'versão AUSENTE'} · ${a.descricao ?? '—'} · tensão ${a.tensaoTxt ?? 'AUSENTE'}` : '- AUSENTE');
+  if (a && 'chip' in a) {
+    t(`- chip: ${a.chip ? [a.chip.firmware, a.chip.hardware].filter(Boolean).join(' · ') : 'não respondeu aos comandos ST (normal no ELM327 original e nos clones)'}`);
+  }
   t();
   t('LIGAÇÃO COM O CARRO');
   const pr = r.protocolo;
@@ -305,11 +314,20 @@ export function textoRelatorio(r, log = []) {
   if (vivo?.mudancas?.length) {
     t();
     t('CÂMBIO AO VIVO PELA REDE (cada mudança, em segundos desde o início)');
-    for (const m of vivo.mudancas) t(`- ${num(m.s)} s: ${resumoEstado(m.estado)}`);
+    for (const m of vivo.mudancas) t(`- ${num(m.s)} s: ${m.marca ? `MARCA: ${m.marca}` : resumoEstado(m.estado)}`);
+    if (!vivo.mudancas.some((m) => m.estado)) t('- nenhuma mensagem do câmbio ouvida');
   } else if (vivo) {
     t();
     t('CÂMBIO AO VIVO PELA REDE');
     t('- nenhuma mensagem do câmbio ouvida');
+  }
+  const vb = r.cambioAoVivoBlocos;
+  if (vb) {
+    t();
+    t(`CÂMBIO AO VIVO PELO DIAGNÓSTICO (${vb.fonte === 'tp20' ? 'TP2.0' : 'linha K'}; blocos ${vb.blocos.map((n) => String(n).padStart(3, '0')).join(', ')}; ${vb.leituras} leitura(s); cada mudança, em segundos desde o início)`);
+    if (!vb.mudancas.length) t('- nenhuma leitura de bloco');
+    for (const l of linhasAoVivo(vb.mudancas)) t(`- ${num(l.s)} s: ${l.oque === 'MARCA' ? `MARCA: ${l.texto}` : `${l.oque}: ${l.texto}`}`);
+    if (vb.erro) t(`- parou: ${vb.erro}`);
   }
   t();
   t('PISTAS (INFERÊNCIA: conferir antes de agir)');

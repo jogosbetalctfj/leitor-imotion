@@ -22,7 +22,7 @@ const comandoDoLog = (texto) => texto.replace(/ \(escuta por \d+ ms\)$/, '');
 test('Ler tudo (v3) no carro de demonstração: os 10 passos', async () => {
   const { r } = await lerDemo();
   assert.equal(r.erro, null);
-  assert.equal(r.versao, '3.1');
+  assert.equal(r.versao, '4');
   assert.equal(PASSOS.length, 10);
   assert.deepEqual(r.passos.map((p) => p.estado), ['ok', 'ok', 'ok', 'ok', 'ok', 'nada', 'nada', 'ok', 'ok', 'ok']);
   assert.equal(r.testeAdaptador.tipo, 'cumpre');
@@ -59,7 +59,9 @@ test('câmbio que só atende pela linha K: TP2.0 calado, linha K lê identifica�
   assert.match(k.identificacao, /CAMBIO DEMO/);
   assert.deepEqual(k.falhas.lista.map((f) => f.sae), ['P175F']);
   assert.equal(k.blocos.length, 2);
-  assert.deepEqual(k.blocos[0].campos.map((c) => c.valor), [760, 50, 13.9, 0]);
+  const [rpmK, ...restoK] = k.blocos[0].campos.map((c) => c.valor); // v4: a rotação do bloco 001 segue o motor
+  assert.ok(rpmK >= 720 && rpmK <= 880, `rotação ${rpmK}`);
+  assert.deepEqual(restoK, [50, 13.9, 0]);
 });
 
 test('motor pelos protocolos VW: TP2.0 abre só para identificar; UDS recusa', async () => {
@@ -86,7 +88,9 @@ test('câmbio que atende TP2.0: identificação, falha e blocos; linha K não in
   assert.equal(r.tp20.repetidos, 1, 'o pacote repetido deve ser descartado uma vez');
   assert.equal(r.tp20.falhas.lista[0].sae, 'P175F');
   assert.equal(r.tp20.blocos.length, 2);
-  assert.deepEqual(r.tp20.blocos[0].campos.map((c) => c.valor), [760, 50, 13.9, 0]);
+  const [rpmT, ...restoT] = r.tp20.blocos[0].campos.map((c) => c.valor); // v4: a rotação do bloco 001 segue o motor
+  assert.ok(rpmT >= 720 && rpmT <= 880, `rotação ${rpmT}`);
+  assert.deepEqual(restoT, [50, 13.9, 0]);
   assert.equal(r.tp20.recusas.filter((x) => x.pedido.startsWith('21')).length, 3);
   // depois do TP2.0 do câmbio, o motor ainda é lido em UDS: o adaptador voltou ao ISO-TP
   assert.equal(r.motorVW.uds.recusa.codigo, '11');
@@ -130,7 +134,7 @@ test('todo comando que saiu passa na trava; a escuta para com espaço; o adaptad
 test('relatório v3 tem as seções novas, fala de AUSENTE e marca a demonstração', async () => {
   const { r, elm } = await lerDemo();
   const txt = textoRelatorio(r, elm.log);
-  assert.match(txt, /RELATÓRIO DO LEITOR I-MOTION \(v3.1, só leitura\)/);
+  assert.match(txt, /RELATÓRIO DO LEITOR I-MOTION \(v4, só leitura\)/);
   for (const s of ['PASSOS', 'ADAPTADOR', 'TESTE DO ADAPTADOR', 'FALHAS (OBD padrão)', 'ESCUTA DA REDE', 'CÂMBIO: SONDA VW TP2.0', 'MOTOR: PROTOCOLOS VW', 'MOTOR: LINHA K', 'CÂMBIO: LINHA K', 'PISTAS', 'AUSENTE', 'LOG BRUTO']) {
     assert.ok(txt.includes(s), s);
   }
@@ -140,7 +144,7 @@ test('relatório v3 tem as seções novas, fala de AUSENTE e marca a demonstraç
   assert.match(txt, /440 \(Getriebe_1, câmbio\)/);
   assert.match(txt, /falha guardada: SIM/);
   assert.match(txt, /palavras-chave: EF 8F \(KWP2000\)/);
-  assert.match(txt, /bloco 002: tipo 10 \(a=1 b=5, sem fórmula confirmada\)/);
+  assert.match(txt, /bloco 002: tipo 10 \(a=1 b=[5-7], sem fórmula confirmada\)/);
   assert.match(txt, /ATMA \(escuta por 600 ms\)/, 'o log mostra quando o adaptador só escutou');
   const p = pistas(r);
   assert.ok(p.some((x) => x.startsWith('Família embreagem')));

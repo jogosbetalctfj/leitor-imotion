@@ -10,6 +10,9 @@ import { sondarTP20 } from './tp20.js';
 import { escutarCarona, escutarRede } from './escuta.js';
 import { comprovado, cumpre, fingidos, testarAdaptador } from './adaptador.js';
 
+// v4: teste rápido do adaptador (para quem acabou de comprar um) e câmbio ao vivo pelo diagnóstico (gravacao.js).
+export const VERSAO = '4';
+
 export const PASSOS = [
   'Adaptador',
   'Ligar com o carro',
@@ -47,7 +50,12 @@ export async function lerAdaptador(elm) {
   const descricao = util(await tentar(elm, 'AT@1'));
   const tensaoTxt = util(await tentar(elm, 'ATRV'));
   const v = tensaoTxt?.match(/(\d+(?:\.\d+)?)\s*V/i);
-  return { versao, descricao, tensaoTxt, tensao: v ? Number(v[1]) : null };
+  // v4: adaptadores com comandos ST (chip STN, como o OBDLink, ou compatível, como o vLinker) dizem o modelo.
+  // O ELM327 original e os clones respondem "?".
+  const firmware = util(await tentar(elm, 'STI'));
+  const hardware = util(await tentar(elm, 'STDI'));
+  const chip = firmware || hardware ? { firmware, hardware } : null;
+  return { versao, descricao, tensaoTxt, tensao: v ? Number(v[1]) : null, chip };
 }
 
 export async function ligarCarro(elm) {
@@ -278,7 +286,7 @@ const pulo = (t, ...ids) => `pulado: o adaptador finge ${lista(fingidos(t, ...id
 
 export async function lerTudo(elm, { aoPasso = () => {}, demo = false } = {}) {
   const r = {
-    versao: '3.1',
+    versao: VERSAO,
     quando: new Date().toISOString(),
     demo,
     passos: PASSOS.map((nome) => ({ nome, estado: 'espera', detalhe: '' })),
@@ -386,6 +394,68 @@ export async function lerTudo(elm, { aoPasso = () => {}, demo = false } = {}) {
     if (i >= 0) passo(i, 'falhou', e.message);
     r.erro = e.message;
   }
+  return r;
+}
+
+// v4: teste rápido, para o dia em que chega um adaptador novo: fica ou devolve.
+export const PASSOS_TESTE = ['Adaptador', 'Ligar com o carro', 'Teste do adaptador: o que ele cumpre e o que finge', 'Adaptador de volta ao normal'];
+
+export function vereditoCompra(r) {
+  const t = r?.testeAdaptador;
+  if (!r?.adaptador?.versao) return { aprovado: null, titulo: 'Sem veredito', texto: 'o adaptador não respondeu' };
+  if (!r.protocolo?.ok) return { aprovado: null, titulo: 'Sem veredito', texto: 'o adaptador não falou com o carro: ignição ligada e adaptador bem encaixado?' };
+  if (!t) return { aprovado: null, titulo: 'Sem veredito', texto: 'o teste usa a rede CAN 11 bit, e este carro respondeu por outro protocolo' };
+  if (t.tipo === 'cumpre') return { aprovado: true, titulo: 'Aprovado', texto: `${t.texto}: pode ficar com ele` };
+  if (t.tipo === 'clone') return { aprovado: false, titulo: 'Reprovado', texto: `${t.texto}: se puder, devolva` };
+  return { aprovado: null, titulo: 'Inconclusivo', texto: `${t.texto}: rode de novo com a ignição ligada` };
+}
+
+export async function testarSoAdaptador(elm, { aoPasso = () => {}, demo = false } = {}) {
+  const r = {
+    versao: VERSAO,
+    soAdaptador: true,
+    quando: new Date().toISOString(),
+    demo,
+    passos: PASSOS_TESTE.map((nome) => ({ nome, estado: 'espera', detalhe: '' })),
+    adaptador: null,
+    protocolo: null,
+    testeAdaptador: null,
+    veredito: null,
+    erro: null,
+  };
+  const passo = (i, estado, detalhe = '') => {
+    Object.assign(r.passos[i], { estado, detalhe });
+    aoPasso(i, r.passos[i], r);
+  };
+  try {
+    passo(0, 'rodando');
+    r.adaptador = await lerAdaptador(elm);
+    if (!r.adaptador.versao) passo(0, 'falhou', 'o adaptador não respondeu');
+    else {
+      const chip = r.adaptador.chip?.firmware ?? r.adaptador.chip?.hardware;
+      passo(0, 'ok', [r.adaptador.versao, chip, r.adaptador.tensaoTxt].filter(Boolean).join(' · '));
+      passo(1, 'rodando');
+      r.protocolo = await ligarCarro(elm);
+      if (!r.protocolo.ok) passo(1, 'falhou', r.protocolo.motivo);
+      else {
+        passo(1, 'ok', `${r.protocolo.numero} = ${r.protocolo.nome}`);
+        passo(2, 'rodando');
+        if (ehCAN11(r.protocolo.numero)) {
+          r.testeAdaptador = await testarAdaptador(elm, { motor: r.protocolo.responderam.includes('7E8') });
+          const t = r.testeAdaptador;
+          passo(2, t.tipo === 'clone' ? 'alerta' : 'ok', t.tipo === 'clone' ? `clone: ${t.texto}` : t.texto);
+        } else passo(2, 'pulado', 'os testes usam a rede CAN 11 bit');
+        passo(3, 'rodando');
+        await voltarAoNormal(elm);
+        passo(3, 'ok');
+      }
+    }
+  } catch (e) {
+    const i = r.passos.findIndex((p) => p.estado === 'rodando');
+    if (i >= 0) passo(i, 'falhou', e.message);
+    r.erro = e.message;
+  }
+  r.veredito = vereditoCompra(r);
   return r;
 }
 

@@ -108,3 +108,12 @@ pre { max-height: 320px; overflow: auto; background: #0f1720; color: #d7e3ea; pa
 
 footer { max-width: 760px; margin: 0 auto; padding: 4px 16px 28px; font-size: .82rem; color: var(--suave); }
 footer a { color: var(--marca); }
+
+/* v4: câmbio ao vivo pelo diagnóstico (blocos de medição) e marcas da pessoa */
+[hidden] { display: none !important; } /* .mostradores e .blocos-vivo usam display: grid */
+.nota.fonte { font-weight: 600; color: var(--texto, inherit); }
+.blocos-vivo { display: grid; gap: 6px; margin: 10px 0; }
+.bloco-vivo { border: 1px solid var(--linha); border-radius: 12px; padding: 8px 10px; display: grid; gap: 2px; }
+.bloco-vivo .rotulo { font-size: .75rem; color: var(--suave); }
+.bloco-vivo .campos { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.linha-tempo li.marca { background: #fff4d6; border-radius: 6px; font-weight: 700; color: #5c3700; }

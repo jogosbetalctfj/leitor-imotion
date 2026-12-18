@@ -10,6 +10,8 @@
 // corta: pedidos (ex. ['0904']) cuja resposta longa chega cortada: o primeiro quadro duas vezes e nenhum
 //   dos seguintes, como o clone fez com a calibração no teste real de 18/12/2026.
 // falhasMotor: códigos do motor no modo 03 (2 bytes cada); padrão [[0x07, 0x00]] = P0700.
+// semRedeCambio: a tomada OBD não mostra as mensagens do câmbio (0x440/0x540), como num carro em que
+//   o painel faz de portão entre a tomada e a rede do motor e do câmbio (v4: câmbio ao vivo pelo diagnóstico).
 import { hex2 } from './protocolo.js';
 
 const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
@@ -18,8 +20,9 @@ const deHex = (s) => s.match(/../g).map((x) => parseInt(x, 16));
 export class TransporteDemo {
   constructor({
     atraso = 20, repetir = true, cambio = 'linhaK', adaptador = 'bom', finge = null, motorK = null, cambioOBD = true,
-    corta = [], falhasMotor = [[0x07, 0x00]],
+    corta = [], falhasMotor = [[0x07, 0x00]], semRedeCambio = false,
   } = {}) {
+    this.semRedeCambio = semRedeCambio;
     this.cambioOBD = cambioOBD;
     this.corta = new Set(corta);
     this.falhasMotor = falhasMotor;
@@ -107,6 +110,7 @@ export class TransporteDemo {
       return eco;
     }
     if (n.startsWith('AT')) return fim(this._at(n.slice(2)));
+    if (n === 'STI' || n === 'STDI') return fim([this.clone ? '?' : n === 'STI' ? 'STN DEMO v1.0' : 'DEMO HW r1']);
     if (!/^(?:[0-9A-F]{2})+$/.test(n)) return fim(['?']);
     if (this.proto === '4') return fim(this._linhaK(deHex(n)));
     const antes = [];
@@ -319,8 +323,10 @@ export class TransporteDemo {
       return [0x5a, 0x9b, ...bytesDe(txt), 0x00, 0x00];
     }
     if (chave === '1802FF00') return [0x58, 0x01, 0x17, 0x5f, 0x24];
-    if (chave === '2101') return [0x61, 0x01, 0x01, 0xc8, 0x13, 0x05, 0x0a, 0x96, 0x06, 0x64, 0x8b, 0x07, 0x64, 0x00];
-    if (chave === '2102') return [0x61, 0x02, 0x10, 0x01, 0x05, 0x25, 0x00, 0x02, 0x14, 0x80, 0x90, 0x08, 0x0a, 0x01];
+    // blocos com valores que mudam (inventados): rotação segue o motor; o 1º campo do 002 segue a alavanca
+    const v = this._vivo();
+    if (chave === '2101') return [0x61, 0x01, 0x01, 0xc8, Math.round(v.rpm / 40), 0x05, 0x0a, 0x96, 0x06, 0x64, 0x8b, 0x07, 0x64, 0x00];
+    if (chave === '2102') return [0x61, 0x02, 0x10, 0x01, v.alavanca, 0x25, 0x00, 0x02, 0x14, 0x80, 0x90, 0x08, 0x0a, 0x01];
     if (k[0] === 0x21) return [0x7f, 0x21, 0x31];
     if (k[0] === 0x3e) return [0x7e];
     return [0x7f, k[0] ?? 0, 0x11];
@@ -370,7 +376,8 @@ export class TransporteDemo {
   }
 
   _rede() {
-    return [[0x1a0, 4], [0x280, 8], [0x288, 4], [0x320, 2], [0x440, 4], [0x540, 2], [0x5a0, 1]];
+    const rede = [[0x1a0, 4], [0x280, 8], [0x288, 4], [0x320, 2], [0x440, 4], [0x540, 2], [0x5a0, 1]];
+    return this.semRedeCambio ? rede.filter(([id]) => id !== 0x440 && id !== 0x540) : rede;
   }
 
   _iniciarMonitor() {
