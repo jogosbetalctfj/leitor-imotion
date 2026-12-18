@@ -65,20 +65,31 @@ export class ELM {
   // Para parar, manda um espaço: interrompe a escuta e, se ela já tiver parado
   // sozinha (BUFFER FULL), é ignorado. Nunca manda um Enter sozinho, que repete o comando.
   escutar(ms = 700) {
+    return this.escutarApos('ATMA', { ctx: 'obd', ms });
+  }
+
+  // Manda um comando e fica ouvindo o que chegar por `ms`, como na escuta.
+  // Serve para a escuta "de carona": um pedido OBD de leitura com o filtro num ID do câmbio.
+  escutarApos(cmd, { ctx = 'obd', ms = 700 } = {}) {
     try {
-      exigirSomenteLeitura('ATMA', 'obd');
+      exigirSomenteLeitura(cmd, ctx);
     } catch (e) {
+      this._registrar('x', `${cmd}  → BLOQUEADO (${e.motivo ?? e.message})`);
       return Promise.reject(e);
     }
-    const tarefa = this.fila.then(() => this._escutarAgora(ms));
+    const tarefa = this.fila.then(() => this._escutarAgora(cmd, ms));
     this.fila = tarefa.catch(() => {});
     return tarefa;
   }
 
-  async _escutarAgora(ms) {
+  async _escutarAgora(cmd, ms) {
+    if (this.sujo) {
+      await new Promise((r) => setTimeout(r, 500));
+      this.sujo = false;
+    }
     this.buffer = '';
-    this._registrar('>', `ATMA (escuta por ${ms} ms)`);
-    await this.t.escrever('ATMA\r');
+    this._registrar('>', `${cmd} (escuta por ${ms} ms)`);
+    await this.t.escrever(cmd + '\r');
     await new Promise((r) => setTimeout(r, ms));
     let bruto;
     const i = this.buffer.indexOf('>');
@@ -90,7 +101,7 @@ export class ELM {
         const timer = setTimeout(() => {
           this.pendente = null;
           this.sujo = true;
-          rejeitar(new TempoEsgotado('ATMA', 3000));
+          rejeitar(new TempoEsgotado(cmd, 3000));
         }, 3000);
         this.pendente = { resolver, timer };
       });
@@ -102,9 +113,11 @@ export class ELM {
         throw e;
       }
     }
-    const texto = limparEco(bruto, 'ATMA');
-    const linhas = texto.split('\n').filter(Boolean).length;
-    this._registrar('<', `(escuta: ${linhas} linhas; texto completo nos dados .json)`);
+    const texto = limparEco(bruto, cmd);
+    const linhas = texto.split('\n').filter(Boolean);
+    // resposta curta (ex.: "OK" de um clone que finge o ATMA) vai inteira para o log
+    const resumo = linhas.length <= 2 && texto.length <= 40 ? `"${linhas.join(' | ')}"` : `${linhas.length} linhas; texto completo nos dados .json`;
+    this._registrar('<', `(escuta: ${resumo || 'nada'})`);
     return texto;
   }
 

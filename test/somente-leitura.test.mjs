@@ -55,6 +55,28 @@ test('tamanho declarado precisa bater com o pedido', () => {
   barra('10 00 02 21', 'tp20');
 });
 
+test('v3: pedido OBD cru (ATCAF0) só com o byte de tamanho certo e modo de leitura', () => {
+  for (const c of ['020100', '02 01 0C', '0103', '020902']) passa(c, 'cru');
+  barra('0104', 'cru'); // modo 04 = apagar falhas, mesmo cru
+  barra('020400', 'cru');
+  barra('030100', 'cru'); // tamanho não bate
+  barra('0100', 'cru'); // sem o byte de tamanho
+  barra('0208', 'cru'); // modo 08 = comandar sistemas
+  barra('0A0101010101010101010101', 'cru');
+});
+
+test('v3: velocidade da linha K só 10400 ou 9600; escuta de carona passa pela trava', async () => {
+  passa('ATIB10', 'obd');
+  passa('ATIB96', 'obd');
+  barra('ATIB48', 'obd');
+  barra('ATIB', 'obd');
+  const t = new TransporteDemo({ atraso: 0 });
+  const elm = new ELM(t);
+  await assert.rejects(elm.escutarApos('020400', { ctx: 'cru', ms: 10 }), ComandoBloqueado);
+  await assert.rejects(elm.escutarApos('04', { ctx: 'obd', ms: 10 }), ComandoBloqueado);
+  assert.equal(t.escritas.length, 0, 'nada pode ter saído para o adaptador');
+});
+
 test('contexto errado não abre brecha', () => {
   barra('1A9B', 'obd'); // KWP não passa como OBD
   barra('0100', 'tp20');

@@ -1,7 +1,10 @@
 // Relatório em texto para colar na conversa com o Claude, e as pistas (INFERÊNCIA).
 import { descrever, familia } from './codigos.js';
+import { comprovado, fingidos } from './adaptador.js';
 
-const SIMB = { ok: '✓', nada: '–', pulado: '–', falhou: '✗', rodando: '…', espera: '○' };
+const lista = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`);
+
+const SIMB = { ok: '✓', nada: '–', pulado: '–', falhou: '✗', alerta: '!', rodando: '…', espera: '○' };
 const num = (x) => (typeof x === 'number' ? x.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : String(x));
 const hex2 = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 
@@ -56,6 +59,21 @@ export function pistas(r) {
   const codigos = codigosLidos(r);
   for (const f of new Set(codigos.map(familia).filter(Boolean))) if (DICAS[f]) p.push(DICAS[f]);
 
+  // O próprio adaptador: o que ele finge muda o valor de cada teste
+  const ta = r.testeAdaptador;
+  if (ta?.tipo === 'clone') {
+    p.push(
+      `O adaptador finge ${lista(fingidos(ta, ...ta.falsos))}: responde como se tivesse feito e não faz. ` +
+        'É um clone com firmware incompleto (INFERÊNCIA). Os testes que dependem desses comandos foram pulados ou trocados por outro caminho. ' +
+        'Para ir além por este site, só com um adaptador que cumpra esses comandos; ou um scanner de oficina com I-Motion.',
+    );
+  }
+  const e = r.escuta;
+  if (e?.naoEscuta && e.modo === 'ma') p.push('O adaptador respondeu "OK" ao comando de escuta (ATMA) e não escutou: "nada ouvido" aqui não quer dizer rede calada.');
+  if (e?.modo === 'carona' && !e.cambio) {
+    p.push('Na escuta de carona não passou nada do câmbio em 0x440/0x540: ou este câmbio usa outros IDs, ou a rede da tomada não traz as mensagens dele (pode haver um gateway no caminho). INFERÊNCIA.');
+  }
+
   // Escuta da rede: o que o próprio câmbio anuncia (formato VW PQ: conferir no carro)
   const g1 = r.escuta?.cambio?.getriebe1;
   const mem = memoriaCambio(r);
@@ -78,21 +96,33 @@ export function pistas(r) {
 
   // Protocolos: motor como referência, câmbio pela linha K
   const mt = r.motorVW;
+  // v2 não tinha teste do adaptador: aí vale o que o adaptador disse
+  const confiavelCAN = !ta || comprovado(ta, 'SH', 'CRA', 'CAF0');
   if (mt?.tp20?.abriu && r.tp20 && !r.tp20.abriu) {
     p.push('O motor abriu o canal VW TP2.0 e o câmbio não: o câmbio não atende diagnóstico TP2.0 nesta rede.');
   }
-  if (mt && !mt.tp20?.abriu && !mt.uds?.fala) {
-    p.push('Nem o motor fala os protocolos VW pela rede CAN (TP2.0 ou UDS): o diagnóstico VW deste carro deve passar pela linha K.');
+  if (mt && !mt.tp20?.abriu && !mt.uds?.fala && confiavelCAN) {
+    p.push('Nem o motor fala os protocolos VW pela rede CAN (TP2.0 ou UDS), com o adaptador cumprindo os comandos: o diagnóstico VW deste carro deve passar pela linha K.');
   }
   const k = r.linhaK;
+  const km = r.linhaKMotor;
   if (k?.protocolo === 'KW1281') {
-    p.push('O câmbio atendeu na linha K com o protocolo antigo KW1281, que o ELM327 não fala. Caminho barato: cabo KKL (USB) com o VCDS-Lite num notebook Windows.');
-  } else if (k && !k.identificacao && /BUS INIT|iniciar a linha K/i.test(k.erro ?? '')) {
+    p.push(`O câmbio atendeu na linha K${k.baud === 9600 ? ' a 9600' : ''} com o protocolo antigo KW1281, que o ELM327 não fala. Caminho barato: cabo KKL (USB) com o VCDS-Lite num notebook Windows.`);
+  } else if (km?.identificacao && k && !k.identificacao) {
+    p.push('A linha K funciona neste carro e com este adaptador (o motor respondeu no endereço 01), mas o câmbio não atendeu nela, nem a 9600: o diagnóstico do câmbio deve ser pela rede CAN (TP2.0). INFERÊNCIA.');
+  } else if (km && !km.identificacao && k && !k.identificacao) {
+    p.push('Nem o motor (01) nem o câmbio (02) responderam na linha K: ou este carro não usa a linha K no diagnóstico, ou o adaptador ignora o endereço pedido (ATIIA, que não dá para testar sozinho). Um cabo KKL ou outro adaptador separa as duas coisas.');
+  } else if (!km && k && !k.identificacao && /BUS INIT|iniciar a linha K/i.test(k.erro ?? '')) {
     p.push('A linha K não iniciou no endereço 02: ou o câmbio não usa a linha K, ou o adaptador (clone) não faz bem o início lento. Um cabo KKL tira a dúvida.');
   }
 
   if (r.protocolo?.ok && !cambioRespondeu(r)) {
-    p.push('O câmbio não respondeu a nenhum pedido de diagnóstico testado (OBD, UDS, TP2.0 e linha K). Próximo degrau: interface com suporte VW (VCDS ou OBDeleven) ou scanner de oficina com I-Motion.');
+    const pulados = (r.passos ?? []).filter((x) => x.estado === 'pulado' && /finge/.test(x.detalhe)).length;
+    p.push(
+      pulados
+        ? `O câmbio não respondeu nos caminhos que este adaptador consegue testar; ${pulados} caminho(s) ficaram de fora porque o adaptador finge comandos. Próximo degrau: adaptador que cumpra os comandos, interface com suporte VW (VCDS ou OBDeleven) ou scanner de oficina com I-Motion.`
+        : 'O câmbio não respondeu a nenhum pedido de diagnóstico testado (OBD, UDS, TP2.0 e linha K). Próximo degrau: interface com suporte VW (VCDS ou OBDeleven) ou scanner de oficina com I-Motion.',
+    );
   }
   if (r.tp20?.abriu && !r.tp20.identificacao && !r.tp20.blocos.length) {
     p.push('O canal TP2.0 abriu, mas os dados não vieram: limite conhecido do ELM327 (confirmação lenta). O log mostra até onde chegou.');
@@ -146,7 +176,7 @@ function campoBloco(c) {
 export function textoRelatorio(r, log = []) {
   const L = [];
   const t = (s = '') => L.push(s);
-  t('RELATÓRIO DO LEITOR I-MOTION (v2, só leitura)');
+  t(`RELATÓRIO DO LEITOR I-MOTION (v${r.versao ?? 2}, só leitura)`);
   t(`Data: ${new Date(r.quando).toLocaleString('pt-BR')}`);
   t(`Origem: ${r.demo ? 'DEMONSTRAÇÃO (dados inventados)' : 'carro real'}`);
   t('Tudo abaixo é FATO lido do carro, exceto PISTAS (INFERÊNCIA) e as descrições (fonte entre colchetes).');
@@ -162,6 +192,16 @@ export function textoRelatorio(r, log = []) {
   t('LIGAÇÃO COM O CARRO');
   const pr = r.protocolo;
   t(pr?.ok ? `- protocolo ${pr.numero} = ${pr.nome}${pr.automatico ? ' (achado sozinho)' : ''}` : `- não ligou: ${pr?.motivo ?? 'AUSENTE'}`);
+  if (r.testeAdaptador) {
+    const ta = r.testeAdaptador;
+    t();
+    t('TESTE DO ADAPTADOR (cada comando conferido com o motor 7E8 como referência)');
+    t(`- resultado: ${ta.tipo === 'clone' ? 'CLONE' : ta.tipo === 'cumpre' ? 'cumpre' : 'em parte'} · ${ta.texto}`);
+    for (const x of ta.testes) {
+      const marca = x.cumpre === true ? '✓' : x.cumpre === false ? '✗' : '?';
+      t(`- ${marca} ${x.comando} (${x.nome.toLowerCase()}): ${x.detalhe}${x.cumpre === true ? '' : ` · resposta: ${x.resposta}`}`);
+    }
+  }
   if (r.obd) {
     t();
     t('MÓDULOS QUE RESPONDERAM (OBD padrão)');
@@ -182,7 +222,14 @@ export function textoRelatorio(r, log = []) {
   if (r.escuta) {
     const e = r.escuta;
     t();
-    t('ESCUTA DA REDE (o adaptador só ouviu, não enviou nada)');
+    const modo = {
+      ma: 'ATMA (o adaptador só ouviu, não enviou nada)',
+      carona: 'de carona: pedido OBD padrão 01 00 com o filtro em 0x440 e 0x540 (o adaptador finge o ATMA)',
+      nenhum: 'não deu: o adaptador não sabe escutar',
+    }[e.modo ?? 'ma'];
+    t('ESCUTA DA REDE');
+    t(`- modo: ${modo}`);
+    if (e.naoEscuta && e.modo === 'ma') t(`- o adaptador respondeu "OK" ao ATMA em ${e.fingida} de 8 faixas: a escuta não aconteceu`);
     t(`- ${e.quadros} quadro(s), ${e.ids.length} ID(s)${e.bufferCheio ? ' · a memória do adaptador lotou em alguma faixa: a lista é uma amostra' : ''}`);
     for (const x of e.ids) t(`- ${x.id}${x.cambio ? ` (${x.cambio}, câmbio)` : ''}: ${x.n}x · último ${x.ultimo}${x.mudou ? ' · variou' : ''}`);
     t('Mensagens do câmbio (posições da tabela pública VW PQ: INFERÊNCIA até conferir no carro)');
@@ -226,10 +273,19 @@ export function textoRelatorio(r, log = []) {
     const c = m.tp20;
     t(`- TP2.0 (endereço 01): ${c?.abriu ? `abriu${c.identificacao ? ` · ${c.identificacao.texto}` : ' · identificação AUSENTE'}` : `não abriu (${c?.erro ?? 'AUSENTE'})`}`);
   }
+  if (r.linhaKMotor) {
+    const m = r.linhaKMotor;
+    t();
+    t('MOTOR: LINHA K (endereço 01, 10400; só identificação, como prova de que a linha K funciona)');
+    t(`- ${m.identificacao ? `respondeu: ${m.identificacao}` : `não respondeu: ${m.erro ?? 'AUSENTE'}`} · palavras-chave: ${m.palavras ?? 'AUSENTE'} (ATKW: ${m.kwBruto ?? 'AUSENTE'})`);
+  }
   if (r.linhaK) {
     const k = r.linhaK;
     t();
     t('CÂMBIO: LINHA K (início lento no endereço 02, KWP2000)');
+    for (const x of k.tentativas ?? []) {
+      t(`- a ${x.baud}: ${x.identificacao ? 'respondeu' : `não respondeu (${x.erro ?? 'sem resposta'})`} · palavras-chave: ${x.palavras ?? 'AUSENTE'}${x.protocolo ? ` (${x.protocolo})` : ''} (ATKW: ${x.kwBruto ?? 'AUSENTE'})`);
+    }
     t(`- início: ${k.iniciou ? 'sim' : 'não'} · palavras-chave: ${k.palavras ?? 'AUSENTE'}${k.protocolo ? ` (${k.protocolo})` : ''}`);
     t(`- identificação: ${k.identificacao ?? 'AUSENTE'}`);
     if (k.falhas) {

@@ -17,7 +17,7 @@
       </svg>
       <div>
         <h1>Leitor I-Motion</h1>
-        <p>Câmbio automatizado ASG · ELM327 Bluetooth · <b>versão 2</b></p>
+        <p>Câmbio automatizado ASG · ELM327 Bluetooth · <b>versão 3</b></p>
       </div>
     </div>
     <span class="selo">SÓ LEITURA</span>
@@ -49,7 +49,7 @@
 
     <section class="cartao">
       <h2><span class="num">2</span> Ler tudo</h2>
-      <p class="nota">Leva de 1 a 2 minutos. Não desligue a ignição durante a leitura. Num dos passos o adaptador só escuta a rede, sem enviar nada.</p>
+      <p class="nota">Leva de 1 a 3 minutos. Não desligue a ignição durante a leitura. Primeiro o site testa o próprio adaptador: clones baratos respondem "OK" a comandos que não fazem, e os testes que dependem deles são pulados.</p>
       <button id="bt-ler" class="primario" disabled>Ler tudo</button>
       <ol id="passos" class="passos"></ol>
       <p id="estado-leitura" class="estado"></p>
@@ -68,7 +68,7 @@
 
     <section class="cartao" id="cartao-cambio">
       <h2><span class="num">4</span> Câmbio ao vivo pela rede</h2>
-      <p class="nota">O adaptador só escuta o que o câmbio manda para o painel. Nada é enviado ao câmbio. Liberado depois do "Ler tudo".</p>
+      <p class="nota">O adaptador escuta o que o câmbio manda para o painel, sem mandar pedidos ao câmbio. Se ele não souber só escutar, pega carona no pedido OBD padrão de leitura (01 00), o mesmo de qualquer leitor. Liberado depois do "Ler tudo", se o adaptador conseguir escutar.</p>
       <ol class="lista">
         <li><b>Motor ligado</b>, freio de mão puxado e <b>pé firme no freio</b>. Não acelere.</li>
         <li>Aperte <b>Começar</b>.</li>

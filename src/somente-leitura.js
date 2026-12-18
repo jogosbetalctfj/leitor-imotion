@@ -38,6 +38,8 @@ const AT_PERMITIDOS = [
   // (ATAL deixa o adaptador aceitar respostas com mais de 7 bytes, como a identificação)
   /^ATMA$/, /^ATCSM1$/, /^ATC[FM][0-9A-F]{3}$/,
   /^ATIIA0[12]$/, /^ATKW[01]?$/, /^ATAL$/,
+  // v3: velocidade da linha K (10400 ou 9600), para módulos VW antigos que respondem a 9600
+  /^ATIB(?:10|96)$/,
 ];
 
 // OBD-II padrão (SAE J1979): só os modos de leitura.
@@ -60,6 +62,11 @@ export function kwpPermitido(b) {
   if (s === 0x21) return b.length === 2; // bloco de medição
   if (s === 0x3e) return b.length <= 2; // manter conexão
   return false;
+}
+
+// Pedido OBD em quadro cru (ATCAF0): 1º byte = tamanho; o resto, um pedido OBD de leitura.
+function cruPermitido(b) {
+  return b.length >= 2 && b.length <= 8 && b[0] === b.length - 1 && OBD_MODOS.has(b[1]);
 }
 
 function udsPermitido(b) {
@@ -100,7 +107,8 @@ function tp20AberturaPermitida(b) {
   );
 }
 
-// ctx diz o que o comando é: 'obd', 'uds', 'tp20-abrir', 'tp20' ou 'kwp' (KWP2000 pela linha K).
+// ctx diz o que o comando é: 'obd', 'uds', 'tp20-abrir', 'tp20', 'kwp' (KWP2000 pela linha K)
+// ou 'cru' (pedido OBD montado à mão, com o byte de tamanho, para o modo ATCAF0).
 export function exigirSomenteLeitura(cmd, ctx = 'obd') {
   const n = normalizar(cmd);
   if (n.startsWith('AT')) {
@@ -115,6 +123,7 @@ export function exigirSomenteLeitura(cmd, ctx = 'obd') {
   else if (ctx === 'tp20-abrir') ok = tp20AberturaPermitida(b);
   else if (ctx === 'tp20') ok = tp20Permitido(b);
   else if (ctx === 'kwp') ok = kwpPermitido(b);
+  else if (ctx === 'cru') ok = cruPermitido(b);
   else throw new ComandoBloqueado(cmd, `contexto desconhecido "${ctx}"`);
   if (!ok) throw new ComandoBloqueado(cmd, `não é leitura (${ctx})`);
   return true;

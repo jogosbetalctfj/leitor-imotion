@@ -6,11 +6,12 @@ import { PASSOS, criarAoVivo, lerTudo, paraCSV } from './leitura.js';
 import { criarAoVivoCambio } from './escuta.js';
 import { ehCAN11 } from './protocolo.js';
 import { cambioRespondeu, codigosLidos, memoriaCambio, pistas, textoRelatorio } from './relatorio.js';
+import { comprovado, cumpre, fingidos } from './adaptador.js';
 import { descrever } from './codigos.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const SIMB = { ok: '✓', nada: '–', pulado: '–', falhou: '✗', rodando: '✱', espera: '○' };
+const SIMB = { ok: '✓', nada: '–', pulado: '–', falhou: '✗', alerta: '!', rodando: '✱', espera: '○' };
 const num = (x, casas = 1) => (typeof x === 'number' ? x.toLocaleString('pt-BR', { maximumFractionDigits: casas }) : '—');
 const hex2 = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 
@@ -55,6 +56,15 @@ async function manterTelaAcesa(ligar) {
   }
 }
 
+// Como escutar o câmbio com este adaptador: 'ma' (ATMA), 'carona' (pedido OBD com filtro) ou null (não dá).
+function modoEscuta(r) {
+  const t = r?.testeAdaptador;
+  if (!t) return 'ma';
+  if (cumpre(t, 'MA') && !(r.escuta?.naoEscuta && r.escuta?.modo === 'ma')) return 'ma';
+  if (comprovado(t, 'CRA', 'CAF0')) return 'carona';
+  return null;
+}
+
 function atualizarBotoes() {
   const rodandoMotor = Boolean(vivo?.ligado);
   const rodandoCambio = Boolean(vivoCambio?.ligado);
@@ -62,7 +72,7 @@ function atualizarBotoes() {
   const leu = Boolean(elm && resultado?.protocolo?.ok);
   $('bt-ler').disabled = !elm || ocupado || rodando;
   $('bt-vivo').disabled = !leu || ocupado || rodandoCambio;
-  $('bt-cambio').disabled = !leu || !ehCAN11(resultado?.protocolo?.numero) || ocupado || rodandoMotor;
+  $('bt-cambio').disabled = !leu || !ehCAN11(resultado?.protocolo?.numero) || !modoEscuta(resultado) || ocupado || rodandoMotor;
   for (const id of ['bt-copiar', 'bt-baixar', 'bt-json']) $(id).disabled = !resultado;
   $('bt-csv').disabled = !vivo?.amostras.length || rodandoMotor;
   for (const id of ['bt-conectar', 'bt-todos', 'bt-demo']) $(id).disabled = ocupado || rodando;
@@ -90,7 +100,7 @@ async function conectar(tipo) {
   transporte = null;
   elm = null;
   try {
-    if (tipo === 'demo') transporte = new TransporteDemo();
+    if (tipo === 'demo') transporte = new TransporteDemo(params.get('demo') === 'clone' ? { adaptador: 'clone' } : {});
     else {
       if (!temSerial()) {
         estado('Este navegador não tem a porta serial. Use o Chrome no Android (137 ou mais novo), ou teste a demonstração.', 'erro');
@@ -149,16 +159,27 @@ function mostrarResultado(r) {
           : ['Não', r.escuta?.cambio ? 'mas fala na rede' : 'nenhum caminho'];
   const v = r.adaptador?.tensao;
   const rpm = r.obd?.instantaneo?.find((x) => x.pid === 0x0c)?.valor;
-  const blocos = [
+  const ta = r.testeAdaptador;
+  const blocos = [];
+  if (ta) {
+    const nome = { clone: 'Clone', cumpre: 'Cumpre', parcial: 'Em parte' }[ta.tipo];
+    const peq = ta.tipo === 'clone' ? `finge ${fingidos(ta, ...ta.falsos).join(', ')}` : `${ta.testes.filter((x) => x.cumpre).length} de ${ta.testes.length} comandos`;
+    blocos.push(bloco('Adaptador', nome, peq, ta.tipo === 'clone'));
+  }
+  blocos.push(
     bloco('Módulos', String(mods.length), mods.map((m) => m.id).join(' · ') || 'nenhum'),
     bloco('Falhas', String(codigos.length), codigos.join(' · ') || 'nenhuma', codigos.length > 0),
     bloco('Câmbio respondeu', camb, cambPeq, camb === 'Não'),
-  ];
-  if (r.escuta) {
+  );
+  const e = r.escuta;
+  const naoEscuta = e && (e.modo === 'nenhum' || (e.naoEscuta && e.modo === 'ma'));
+  if (e) {
     blocos.push(
       g1
         ? bloco('Câmbio na rede', g1.falhaGuardada ? 'Com falha' : 'Sem falha', `alavanca ${g1.alavanca} · ${g1.emergencia}`, g1.falhaGuardada)
-        : bloco('Câmbio na rede', 'Não ouvido', r.escuta.ids.length ? `${r.escuta.ids.length} ID(s) na rede` : 'rede calada', true),
+        : naoEscuta
+          ? bloco('Câmbio na rede', 'Não deu', 'o adaptador não escuta', true)
+          : bloco('Câmbio na rede', 'Não ouvido', e.ids.length ? `${e.ids.length} ID(s) na rede` : e.modo === 'carona' ? 'nada em 0x440/0x540' : 'rede calada', true),
     );
   }
   blocos.push(bloco('Tensão', typeof v === 'number' ? `${num(v)} V` : '—', rpm > 400 ? 'motor ligado' : 'na tomada OBD', typeof v === 'number' && v < 12.5 && !(rpm > 400)));
@@ -208,10 +229,17 @@ function mostrarResultado(r) {
   }
 
   const itens = [];
-  if (r.escuta) {
+  if (ta) itens.push(`Adaptador: ${ta.tipo === 'clone' ? `clone, ${ta.texto}` : ta.texto}.`);
+  if (e) {
+    const como = e.modo === 'carona' ? 'escuta de carona' : 'só escutando';
     if (g1) {
-      itens.push(`Na rede (só escutando): alavanca ${g1.alavanca} · marcha ${g1.marcha} · emergência: ${g1.emergencia} · falha guardada: ${g1.falhaGuardada ? 'SIM' : 'não'}.`);
-    } else itens.push(`Na rede (só escutando): nenhuma mensagem conhecida do câmbio entre ${r.escuta.ids.length} ID(s).`);
+      itens.push(`Na rede (${como}): alavanca ${g1.alavanca} · marcha ${g1.marcha} · emergência: ${g1.emergencia} · falha guardada: ${g1.falhaGuardada ? 'SIM' : 'não'}.`);
+    } else if (naoEscuta) itens.push('Na rede: não deu para escutar, porque o adaptador finge o comando de escuta.');
+    else itens.push(`Na rede (${como}): nenhuma mensagem conhecida do câmbio${e.modo === 'carona' ? ' em 0x440/0x540' : ` entre ${e.ids.length} ID(s)`}.`);
+  }
+  if (r.linhaKMotor) {
+    const m = r.linhaKMotor;
+    itens.push(`Linha K, motor (01): ${m.identificacao ? `respondeu (${m.identificacao})` : 'não respondeu'}.`);
   }
   if (r.linhaK) {
     const k = r.linhaK;
@@ -348,6 +376,7 @@ function mostrarMudancas(mudancas) {
 async function alternarCambio() {
   if (vivoCambio?.ligado) return vivoCambio.parar();
   vivoCambio = criarAoVivoCambio(elm, {
+    modo: modoEscuta(resultado),
     aoEstado: (e, semNada) => {
       mostrarEstadoCambio(e);
       mostrarMudancas(vivoCambio.mudancas);
@@ -401,8 +430,9 @@ if (temSerial()) {
 }
 
 atualizarBotoes();
-if (params.get('demo') === '1') {
-  // auto=1 lê sozinho; vivo=1 liga o ao vivo do motor por 3 s; cambio=1 liga o do câmbio por 9 s (testes de tela)
+if (['1', 'clone'].includes(params.get('demo'))) {
+  // demo=clone usa um adaptador que finge comandos; auto=1 lê sozinho; vivo=1 liga o ao vivo do motor
+  // por 3 s; cambio=1 liga o do câmbio por 9 s (testes de tela)
   conectar('demo')
     .then(() => (params.get('auto') === '1' ? lerTudoUI() : null))
     .then(async () => {

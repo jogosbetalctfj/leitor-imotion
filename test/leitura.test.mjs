@@ -16,15 +16,16 @@ async function lerDemo(cambio = 'linhaK') {
   return { t, elm, r };
 }
 
-const CONTEXTOS = ['obd', 'uds', 'tp20-abrir', 'tp20', 'kwp'];
+const CONTEXTOS = ['obd', 'uds', 'tp20-abrir', 'tp20', 'kwp', 'cru'];
 const comandoDoLog = (texto) => texto.replace(/ \(escuta por \d+ ms\)$/, '');
 
-test('Ler tudo (v2) no carro de demonstração: os 9 passos', async () => {
+test('Ler tudo (v3) no carro de demonstração: os 10 passos', async () => {
   const { r } = await lerDemo();
   assert.equal(r.erro, null);
-  assert.equal(r.versao, 2);
-  assert.equal(PASSOS.length, 9);
-  assert.deepEqual(r.passos.map((p) => p.estado), ['ok', 'ok', 'ok', 'ok', 'nada', 'nada', 'ok', 'ok', 'ok']);
+  assert.equal(r.versao, 3);
+  assert.equal(PASSOS.length, 10);
+  assert.deepEqual(r.passos.map((p) => p.estado), ['ok', 'ok', 'ok', 'ok', 'ok', 'nada', 'nada', 'ok', 'ok', 'ok']);
+  assert.equal(r.testeAdaptador.tipo, 'cumpre');
   assert.equal(r.adaptador.versao, 'ELM327 v1.5');
   assert.equal(r.protocolo.numero, '6');
   assert.deepEqual(Object.keys(r.obd.modulos).sort(), ['7E8', '7E9']);
@@ -92,7 +93,7 @@ test('câmbio que atende TP2.0: identificação, falha e blocos; linha K não in
   assert.equal(r.linhaK.iniciou, false);
   assert.equal(r.linhaK.palavras, null, 'sem palavras-chave inventadas');
   assert.match(r.linhaK.erro, /iniciar a linha K/);
-  assert.equal(r.passos[7].estado, 'nada');
+  assert.equal(r.passos[8].estado, 'nada');
 });
 
 test('todo comando que saiu passa na trava; a escuta para com espaço; o adaptador volta ao normal', async () => {
@@ -126,11 +127,11 @@ test('todo comando que saiu passa na trava; a escuta para com espaço; o adaptad
   }
 });
 
-test('relatório v2 tem as seções novas, fala de AUSENTE e marca a demonstração', async () => {
+test('relatório v3 tem as seções novas, fala de AUSENTE e marca a demonstração', async () => {
   const { r, elm } = await lerDemo();
   const txt = textoRelatorio(r, elm.log);
-  assert.match(txt, /RELATÓRIO DO LEITOR I-MOTION \(v2, só leitura\)/);
-  for (const s of ['PASSOS', 'ADAPTADOR', 'FALHAS (OBD padrão)', 'ESCUTA DA REDE', 'CÂMBIO: SONDA VW TP2.0', 'MOTOR: PROTOCOLOS VW', 'CÂMBIO: LINHA K', 'PISTAS', 'AUSENTE', 'LOG BRUTO']) {
+  assert.match(txt, /RELATÓRIO DO LEITOR I-MOTION \(v3, só leitura\)/);
+  for (const s of ['PASSOS', 'ADAPTADOR', 'TESTE DO ADAPTADOR', 'FALHAS (OBD padrão)', 'ESCUTA DA REDE', 'CÂMBIO: SONDA VW TP2.0', 'MOTOR: PROTOCOLOS VW', 'MOTOR: LINHA K', 'CÂMBIO: LINHA K', 'PISTAS', 'AUSENTE', 'LOG BRUTO']) {
     assert.ok(txt.includes(s), s);
   }
   assert.match(txt, /DEMONSTRAÇÃO \(dados inventados\)/);

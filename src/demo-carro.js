@@ -1,14 +1,24 @@
-// Carro de demonstração: imita um ELM327 v1.5 ligado a um carro com câmbio automatizado.
+// Carro de demonstração: imita um ELM327 ligado a um carro com câmbio automatizado.
 // TODOS OS DADOS SÃO INVENTADOS. Serve só para testar o site sem o carro.
-// cambio: 'linhaK' (padrão: câmbio só responde pela linha K) ou 'tp20' (responde por TP2.0).
+// cambio: 'linhaK' (padrão: câmbio só responde pela linha K), 'tp20' (responde por TP2.0)
+//   ou 'kw1281' (só a 9600 baud, com o protocolo antigo que o ELM327 não fala).
+// adaptador: 'bom' (cumpre tudo) ou 'clone' (finge comandos: responde "OK" e não faz).
+//   finge: quais ('MA', 'KW', 'SH', 'CRA', 'CFCM', 'CAF0', 'IIA'); o clone padrão finge MA e KW,
+//   como o adaptador do teste real de 18/12/2026.
+// motorK: o motor também atende pela linha K no endereço 01 (padrão: só com cambio 'linhaK').
+// cambioOBD: o câmbio responde ao OBD padrão em 7E9 (padrão sim; no carro real do Luiz, não).
 import { hex2 } from './protocolo.js';
 
 const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
 const deHex = (s) => s.match(/../g).map((x) => parseInt(x, 16));
 
 export class TransporteDemo {
-  constructor({ atraso = 20, repetir = true, cambio = 'linhaK' } = {}) {
-    this.nome = 'Carro de demonstração (dados inventados)';
+  constructor({ atraso = 20, repetir = true, cambio = 'linhaK', adaptador = 'bom', finge = null, motorK = null, cambioOBD = true } = {}) {
+    this.cambioOBD = cambioOBD;
+    this.nome = adaptador === 'clone' ? 'Carro de demonstração com adaptador clone (dados inventados)' : 'Carro de demonstração (dados inventados)';
+    this.clone = adaptador === 'clone';
+    this.finge = new Set(finge ?? (this.clone ? ['MA', 'KW'] : []));
+    this.motorK = motorK ?? cambio === 'linhaK';
     this.demo = true;
     this.atraso = atraso;
     this.repetir = repetir; // simula o módulo repetindo um pacote (ACK atrasado)
@@ -30,6 +40,15 @@ export class TransporteDemo {
     this.tp = null;
     this.iia = '33';
     this.kInit = false;
+    this.kAlvo = null;
+    this.kw = '1:00 2:00';
+    this.baud = 10;
+  }
+
+  // O filtro de recepção (ATCRA, ou ATCF/ATCM) deixa passar este ID?
+  _passa(id) {
+    if (this.e.cra) return parseInt(this.e.cra, 16) === id;
+    return (id & this.e.cm) === (this.e.cf & this.e.cm);
   }
 
   aoReceber(fn) {
@@ -75,6 +94,7 @@ export class TransporteDemo {
     const eco = this.e.eco ? `${linha}\r` : '';
     const fim = (linhas) => `${eco}${linhas.join('\r')}\r\r>`;
     if (n === 'ATMA') {
+      if (this.finge.has('MA')) return fim(['OK']); // o clone diz "OK" e não escuta
       this._iniciarMonitor();
       return eco;
     }
@@ -94,11 +114,13 @@ export class TransporteDemo {
   _at(c) {
     const e = this.e;
     let m;
+    const versao = this.clone ? 'ELM327 v2.1' : 'ELM327 v1.5';
+    const finge = (x) => this.finge.has(x);
     if (c === 'Z' || c === 'WS') {
       this._zerar();
-      return ['', 'ELM327 v1.5'];
+      return ['', versao];
     }
-    if (c === 'I') return ['ELM327 v1.5'];
+    if (c === 'I') return [versao];
     if (c === '@1') return ['OBDII to RS232 Interpreter'];
     if (c === 'RV') return [`${(this._vivo().mv / 1000).toFixed(1)}V`];
     if (c === 'D') {
@@ -107,7 +129,7 @@ export class TransporteDemo {
     }
     if (c === 'DPN') return [this.achou ? (this.proto === '0' ? 'A6' : this.proto) : `A${this.proto}`];
     if (c === 'DP') return [this.achou ? 'AUTO, ISO 15765-4 (CAN 11/500)' : 'AUTO'];
-    if (c === 'KW') return [this.kInit ? '1:EF 2:8F' : '1:00 2:00'];
+    if (c === 'KW') return [finge('KW') ? 'OK' : this.kw];
     if ((m = c.match(/^([EHS])([01])$/))) {
       e[{ E: 'eco', H: 'cab', S: 'esp' }[m[1]]] = m[2] === '1';
       return ['OK'];
@@ -119,27 +141,37 @@ export class TransporteDemo {
       return ['OK'];
     }
     if ((m = c.match(/^SH([0-9A-F]{3}|[0-9A-F]{6})$/))) {
-      e.sh = m[1];
+      if (!finge('SH') || m[1].length !== 3) e.sh = m[1];
       return ['OK'];
     }
     if ((m = c.match(/^CRA([0-9A-F]{3})?$/)) || c === 'AR') {
+      if (m?.[1] && finge('CRA')) return ['OK'];
       e.cra = m?.[1] ?? null;
       if (!e.cra) Object.assign(e, { cf: 0, cm: 0 }); // filtro de volta ao automático
       return ['OK'];
     }
     if ((m = c.match(/^C([FM])([0-9A-F]{3})$/))) {
-      e[m[1] === 'F' ? 'cf' : 'cm'] = parseInt(m[2], 16);
+      if (!finge('CFCM')) e[m[1] === 'F' ? 'cf' : 'cm'] = parseInt(m[2], 16);
       return ['OK'];
     }
     if ((m = c.match(/^CAF([01])$/))) {
-      e.caf = m[1] === '1';
+      if (!finge('CAF0')) e.caf = m[1] === '1';
       return ['OK'];
     }
     if ((m = c.match(/^IIA([0-9A-F]{2})$/))) {
-      this.iia = m[1];
+      if (!finge('IIA')) this.iia = m[1];
       return ['OK'];
     }
-    if (/^(?:L[01]|R[01]|AT[0-2]|ST[0-9A-F]{2}|CFC[01]|PC|CSM[01]|KW[01]|AL)$/.test(c)) return ['OK'];
+    if ((m = c.match(/^IB(10|96)$/))) {
+      this.baud = Number(m[1]);
+      return ['OK'];
+    }
+    if (c === 'PC') {
+      this.kInit = false;
+      this.kAlvo = null;
+      return ['OK'];
+    }
+    if (/^(?:L[01]|R[01]|AT[0-2]|ST[0-9A-F]{2}|CFC[01]|CSM[01]|KW[01]|AL)$/.test(c)) return ['OK'];
     return ['?'];
   }
 
@@ -151,10 +183,10 @@ export class TransporteDemo {
   // Modo normal (ATCAF1): mensagens em quadros ISO-TP.
   _isotp(b) {
     const alvo = this.e.sh ?? '7DF';
-    const ecus = { '7DF': ['7E8', '7E9'], '7E0': ['7E8'], '7E1': ['7E9'] }[alvo] ?? [];
+    const ecus = ({ '7DF': ['7E8', '7E9'], '7E0': ['7E8'], '7E1': ['7E9'] }[alvo] ?? []).filter((x) => x !== '7E9' || this.cambioOBD);
     const linhas = [];
     for (const ecu of ecus) {
-      if (this.e.cra && this.e.cra !== ecu) continue;
+      if (!this._passa(parseInt(ecu, 16))) continue;
       const msg = alvo === '7DF' ? this._obd(ecu, b) : this._fisico(ecu, b);
       if (msg) linhas.push(...this._quadros(ecu, msg));
     }
@@ -214,8 +246,24 @@ export class TransporteDemo {
     return this._obd(ecu, b);
   }
 
-  // Modo cru (ATCAF0): VW TP2.0. Canal pedido em 200; o módulo responde em 200 + endereço.
+  // Modo cru (ATCAF0): pedido OBD montado à mão (02 01 00) ou VW TP2.0.
+  // No pedido OBD, o que o filtro deixar passar da rede (0x440...) também aparece: é a escuta "de carona".
   _cru(b) {
+    if ((this.e.sh ?? '7DF') === '7DF' && b[0] === b.length - 1) {
+      const linhas = [];
+      for (const ecu of this.cambioOBD ? ['7E8', '7E9'] : ['7E8']) {
+        const msg = this._obd(ecu, b.slice(1));
+        if (!msg || !this._passa(parseInt(ecu, 16))) continue;
+        const q = [msg.length, ...msg];
+        while (q.length < 8) q.push(0x55);
+        linhas.push(this._linha(ecu, q.slice(0, 8)));
+      }
+      for (const [id] of this._rede()) {
+        if (!this.e.cra || !this._passa(id)) continue; // só com filtro num ID: senão o motor domina a resposta
+        for (let i = 0; i < 3; i++) linhas.push(this._linha(id.toString(16).toUpperCase().padStart(3, '0'), this._quadroRede(id)));
+      }
+      return linhas;
+    }
     let saida = [];
     const atende = b[0] === 0x01 || (b[0] === 0x02 && this.cambio === 'tp20');
     if (this.e.sh === '200' && b[1] === 0xc0 && atende) {
@@ -268,16 +316,28 @@ export class TransporteDemo {
     return [0x7f, k[0] ?? 0, 0x11];
   }
 
+  // Quem atende o início lento: motor (01) e câmbio (02) em KWP2000 a 10400; câmbio KW1281 só a 9600.
+  _atendeK(alvo) {
+    if (alvo === '01' && this.motorK && this.baud === 10) return { kb: [0xef, 0x8f] };
+    if (alvo === '02' && this.cambio === 'linhaK' && this.baud === 10) return { kb: [0xef, 0x8f] };
+    if (alvo === '02' && this.cambio === 'kw1281' && this.baud === 96) return { kb: [0x01, 0x8a], kw1281: true };
+    return null;
+  }
+
   // Linha K (ATSP4): início lento no endereço do ATIIA; responde em KWP2000 com cabeçalho e soma.
   _linhaK(b) {
     const antes = [];
     if (!this.kInit) {
-      if (this.iia !== '02' || this.cambio !== 'linhaK') return ['BUS INIT: ...ERROR'];
+      const r = this._atendeK(this.iia);
+      this.kw = r ? `1:${hex2(r.kb[0])} 2:${hex2(r.kb[1])}` : '1:00 2:00';
+      if (!r || r.kw1281) return ['BUS INIT: ...ERROR']; // KW1281: o ELM327 recebe as palavras, mas não segue
       this.kInit = true;
+      this.kAlvo = this.iia;
       antes.push('BUS INIT: ...OK');
     }
-    const d = this._kwp(b, 0x02);
-    const cab = d.length <= 63 ? [0x80 | d.length, 0xf1, 0x02] : [0x80, 0xf1, 0x02, d.length];
+    const ecu = parseInt(this.kAlvo, 16);
+    const d = this._kwp(b, ecu);
+    const cab = d.length <= 63 ? [0x80 | d.length, 0xf1, ecu] : [0x80, 0xf1, ecu, d.length];
     const q = [...cab, ...d];
     q.push(q.reduce((s, x) => s + x, 0) & 0xff);
     return [...antes, q.map(hex2).join(this.e.esp ? ' ' : '')];
@@ -299,9 +359,13 @@ export class TransporteDemo {
     }
   }
 
+  _rede() {
+    return [[0x1a0, 4], [0x280, 8], [0x288, 4], [0x320, 2], [0x440, 4], [0x540, 2], [0x5a0, 1]];
+  }
+
   _iniciarMonitor() {
-    const rede = [[0x1a0, 4], [0x280, 8], [0x288, 4], [0x320, 2], [0x440, 4], [0x540, 2], [0x5a0, 1]];
-    const passa = (id) => (this.e.cra ? parseInt(this.e.cra, 16) === id : (id & this.e.cm) === (this.e.cf & this.e.cm));
+    const rede = this._rede();
+    const passa = (id) => this._passa(id);
     let linhas = 0;
     this.monitor = setInterval(() => {
       const saida = [];

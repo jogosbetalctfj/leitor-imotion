@@ -62,6 +62,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .passos .simb { font-weight: 700; text-align: center; }
 .passos .ok .simb { color: var(--ok); }
 .passos .falhou .simb { color: var(--erro); }
+.passos .alerta .simb { color: var(--aviso); }
 .passos .rodando .simb { color: var(--marca); animation: pulso 1s infinite; }
 .passos .detalhe { display: block; color: var(--suave); font-size: .82rem; }
 @keyframes pulso { 50% { opacity: .3; } }
