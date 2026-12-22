@@ -36,6 +36,22 @@ export class ELM {
     this.aoLog?.(e);
   }
 
+  // Escreve no adaptador. Se a escrita falhar (ex.: o Bluetooth caiu), desarma a espera
+  // já criada: sem isso, o relógio dela dispara depois como erro solto e, se outro
+  // comando já estiver esperando, apaga a espera dele e o faz esgotar o tempo à toa.
+  async _escrever(texto) {
+    try {
+      await this.t.escrever(texto);
+    } catch (e) {
+      if (this.pendente) {
+        clearTimeout(this.pendente.timer);
+        this.pendente = null;
+      }
+      this._registrar('!', `falha ao enviar: ${e.message}`);
+      throw e;
+    }
+  }
+
   _chegou(txt) {
     this.buffer += txt;
     const i = this.buffer.indexOf('>');
@@ -89,7 +105,7 @@ export class ELM {
     }
     this.buffer = '';
     this._registrar('>', `${cmd} (escuta por ${ms} ms)`);
-    await this.t.escrever(cmd + '\r');
+    await this._escrever(cmd + '\r');
     await new Promise((r) => setTimeout(r, ms));
     let bruto;
     const i = this.buffer.indexOf('>');
@@ -105,7 +121,7 @@ export class ELM {
         }, 3000);
         this.pendente = { resolver, timer };
       });
-      await this.t.escrever(' ');
+      await this._escrever(' ');
       try {
         bruto = await resposta;
       } catch (e) {
@@ -137,7 +153,7 @@ export class ELM {
       this.pendente = { resolver, timer };
     });
     this._registrar('>', cmd);
-    await this.t.escrever(cmd + '\r');
+    await this._escrever(cmd + '\r');
     try {
       const texto = limparEco(await resposta, cmd);
       this._registrar('<', texto);
