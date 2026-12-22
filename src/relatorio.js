@@ -36,8 +36,11 @@ export function codigosLidos(r) {
 // O câmbio respondeu ao diagnóstico por algum caminho?
 export function cambioRespondeu(r) {
   const cambioOBD = Boolean(r.obd?.modulos?.['7E9'] || r.obd?.modulos?.['18']);
-  return cambioOBD || Boolean(r.uds?.respondeu || r.tp20?.abriu || r.linhaK?.identificacao);
+  return cambioOBD || Boolean(r.uds?.respondeu || r.tp20?.abriu || r.linhaK?.identificacao || r.linhaK?.cabecalho);
 }
+
+// v5: o câmbio aceitou o início da linha K (palavras-chave KWP2000), mas não respondeu a nenhum pedido.
+export const soInicioK = (r) => Boolean(r.linhaK?.protocolo === 'KWP2000' && r.linhaK.iniciou && !r.linhaK.cabecalho);
 
 // Memória de falhas do câmbio lida por algum caminho (null = não foi lida).
 export function memoriaCambio(r) {
@@ -109,15 +112,30 @@ export function pistas(r) {
   const km = r.linhaKMotor;
   if (k?.protocolo === 'KW1281') {
     p.push(`O câmbio atendeu na linha K${k.baud === 9600 ? ' a 9600' : ''} com o protocolo antigo KW1281, que o ELM327 não fala. Caminho barato: cabo KKL (USB) com o VCDS-Lite num notebook Windows.`);
+  } else if (k?.cabecalho) {
+    // v5: respondeu aos pedidos
+    if (k.cabecalho !== k.alvo) {
+      p.push(`O câmbio acorda no endereço ${k.alvo} e só responde aos pedidos no endereço ${k.cabecalho} (o da norma SAE J2178 para câmbio). O kw1281test documenta o mesmo na injeção EDC16 (01 → 10) e no ABS MK60 (03 → 28).`);
+    }
+    if (!k.sessao) p.push('O câmbio não abriu a sessão de diagnóstico (nem 10 89 nem 10 81): falhas e blocos podem ter ficado de fora. O log mostra a resposta.');
+  } else if (soInicioK(r)) {
+    const c = k.conferencia;
+    const fim = c?.resultado === 'incompleto'
+      ? ' Na conferência (ATKW1), o adaptador acusou que o fim do início não veio (o byte que o módulo devolve). INFERÊNCIA: desencontro de tempo entre este adaptador e o módulo; um cabo KKL ou outro adaptador tira a dúvida.'
+      : c?.resultado === 'completo'
+        ? ' Na conferência (ATKW1), o início veio completo: o módulo entrou em sessão e mesmo assim ficou calado. INFERÊNCIA: ele espera outro endereço no cabeçalho ou outro jeito de começar; próximo passo é ver o scanner da oficina fazer (escuta com cabo Y).'
+        : '';
+    const cabs = [...new Set((k.sondas ?? []).map((x) => x.cabecalho))];
+    p.push(`O câmbio (${k.alvo}) respondeu ao início da linha K com as palavras-chave ${k.palavras} (KWP2000): está vivo e ligado ao pino 7 da tomada. Mas não respondeu aos pedidos${cabs.length ? ` (endereços tentados no cabeçalho: ${lista(cabs)})` : ''}.${fim}`);
   } else if (km?.identificacao && k && !k.identificacao) {
     p.push('A linha K funciona neste carro e com este adaptador (o motor respondeu no endereço 01), mas o câmbio não atendeu nela, nem a 9600: o diagnóstico do câmbio deve ser pela rede CAN (TP2.0). INFERÊNCIA.');
-  } else if (km && !km.identificacao && k && !k.identificacao) {
+  } else if (km && !km.identificacao && k && !k.identificacao && !k.palavras) {
     p.push('Nem o motor (01) nem o câmbio (02) responderam na linha K: ou este carro não usa a linha K no diagnóstico, ou o adaptador ignora o endereço pedido (ATIIA, que não dá para testar sozinho). Um cabo KKL ou outro adaptador separa as duas coisas.');
   } else if (!km && k && !k.identificacao && /BUS INIT|iniciar a linha K/i.test(k.erro ?? '')) {
     p.push('A linha K não iniciou no endereço 02: ou o câmbio não usa a linha K, ou o adaptador (clone) não faz bem o início lento. Um cabo KKL tira a dúvida.');
   }
 
-  if (r.protocolo?.ok && !cambioRespondeu(r)) {
+  if (r.protocolo?.ok && !cambioRespondeu(r) && !soInicioK(r)) {
     const pulados = (r.passos ?? []).filter((x) => x.estado === 'pulado' && /finge/.test(x.detalhe)).length;
     p.push(
       pulados
@@ -298,7 +316,11 @@ export function textoRelatorio(r, log = []) {
       t(`- a ${x.baud}: ${x.identificacao ? 'respondeu' : `não respondeu (${x.erro ?? 'sem resposta'})`} · palavras-chave: ${x.palavras ?? 'AUSENTE'}${x.protocolo ? ` (${x.protocolo})` : ''} (ATKW: ${x.kwBruto ?? 'AUSENTE'})`);
     }
     t(`- início: ${k.iniciou ? 'sim' : 'não'} · palavras-chave: ${k.palavras ?? 'AUSENTE'}${k.protocolo ? ` (${k.protocolo})` : ''}`);
+    for (const x of k.sondas ?? []) t(`- sonda ${x.pedido} com ${x.cabecalho} no cabeçalho → ${x.resposta}`);
+    if (k.sondas?.length) t(`- endereço que respondeu: ${k.cabecalho ? `${k.cabecalho}${k.cabecalho !== k.alvo ? ` (acorda em ${k.alvo})` : ''}` : 'nenhum'}`);
+    if (k.conferencia) t(`- conferência do início (ATKW1): ${{ completo: 'completo', incompleto: 'o fim do início não veio', 'sem resposta': 'sem resposta' }[k.conferencia.resultado]} (${String(k.conferencia.bruto).replace(/\n/g, ' | ').slice(0, 120)})`);
     t(`- identificação: ${k.identificacao ?? 'AUSENTE'}`);
+    if (k.cabecalho) t(`- sessão: ${k.sessao ?? 'AUSENTE'}`);
     if (k.falhas) {
       t(`- falhas: ${k.falhas.quantidade}`);
       for (const f of k.falhas.lista) {
@@ -307,6 +329,7 @@ export function textoRelatorio(r, log = []) {
       }
     } else if (k.identificacao) t('- falhas: AUSENTE');
     for (const b of k.blocos) t(`- bloco ${String(b.bloco).padStart(3, '0')}: ${b.campos.map(campoBloco).join(' · ')}`);
+    for (const x of k.recusas ?? []) t(`- ${x.pedido} → ${x.resposta}${x.recusa ? ` (${x.recusa.texto})` : ''}`);
     if (k.erro) t(`- parou em: ${k.erro}`);
     if (!k.identificacao && k.bruto) t(`- resposta bruta: ${String(k.bruto).replace(/\n/g, ' | ').slice(0, 300)}`);
   }

@@ -47,6 +47,18 @@ Os passos que dependem de um comando fingido são pulados, com o motivo escrito.
 
 O botão **Marcar** põe na linha do tempo o momento em que aparece "Falha no sistema" no painel. A linha do tempo vai para o relatório e para uma planilha (CSV). Só pedidos de leitura: sessão padrão (10 89), identificação (1A 9B) e blocos (21 xx), os mesmos do "Ler tudo".
 
+## Versão 5: o câmbio acordou na linha K
+
+No teste real de 22/12/2026, com o adaptador novo, o câmbio respondeu ao início da linha K no endereço 02 com as palavras-chave 6B 8F (KWP2000): está vivo e ligado ao pino 7 da tomada. Mas o pedido seguinte (identificação, 1A 9B) ficou sem resposta. A versão 5 tenta o que a ferramenta aberta kw1281test documenta para esse sintoma ("o início completa e o 1º pedido fica sem nada"):
+
+| O quê | Como |
+|---|---|
+| Endereço do cabeçalho | Alguns módulos VW acordam num endereço e respondem em outro, o da norma SAE J2178 (injeção EDC16: 01 → 10; ABS MK60: 03 → 28). O site sonda 02 e depois 18 (câmbio na norma) com "manter conexão" (3E) e com a identificação (1A 9B), dentro dos 5 s que o módulo espera. |
+| Sessão de diagnóstico | Antes das falhas e dos blocos: 10 89 (a da VW) e, se não, 10 81 (a padrão da norma). |
+| Conferência do início | Se ninguém responder, espera o módulo largar a sessão (6 s) e repete o início com a conferência do adaptador ligada (ATKW1): diz se o fim do início veio. |
+
+O câmbio ao vivo pela linha K usa o endereço e a sessão que funcionaram no "Ler tudo". Demonstrações: `?demo=voyage` (o carro real, com o câmbio respondendo no 18: hipótese) e `?demo=calado` (o que a versão 4 viu).
+
 ## Versão 3.1: resposta cortada vira AUSENTE
 
 No teste real de 18/12/2026, o adaptador mandou só o começo da calibração do motor (o primeiro quadro, duas vezes) e a versão 3 mostrou esse pedaço ("032") como se fosse o valor inteiro. Na 3.1, mensagem longa que chega cortada (faltou quadro, ou quadro fora de ordem) não vira valor: o relatório diz AUSENTE e mostra o pedaço que chegou. Lista de falhas cortada também não aparece pela metade: o site avisa e pede para ler de novo.

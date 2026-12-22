@@ -100,7 +100,8 @@ test('linha K: lê o câmbio no endereço 02 e nunca manda nada fora da leitura'
   assert.equal(k.falhas.quantidade, 1);
   assert.equal(t.iia, '02');
   const dados = elm.log.filter((e) => e.dir === '>' && !e.texto.startsWith('AT')).map((e) => e.texto);
-  assert.ok(dados.every((c) => /^(1A9B|1802FF00|21[0-9A-F]{2})$/.test(c)), dados.join(' '));
+  // v5: também a sonda "manter conexão" (3E) e a sessão padrão (10 89 ou 10 81), todas de leitura
+  assert.ok(dados.every((c) => /^(3E|1A9B|1089|1081|1802FF00|21[0-9A-F]{2})$/.test(c)), dados.join(' '));
 });
 
 test('pistas da rede e da linha K', () => {

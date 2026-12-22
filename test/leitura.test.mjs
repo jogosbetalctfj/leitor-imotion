@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ELM } from '../src/elm.js';
 import { TransporteDemo } from '../src/demo-carro.js';
-import { PASSOS, criarAoVivo, lerTudo, paraCSV } from '../src/leitura.js';
+import { PASSOS, VERSAO, criarAoVivo, lerTudo, paraCSV } from '../src/leitura.js';
 import { MontadorTP20 } from '../src/tp20.js';
 import { pistas, textoRelatorio } from '../src/relatorio.js';
 import { exigirSomenteLeitura } from '../src/somente-leitura.js';
@@ -22,7 +22,7 @@ const comandoDoLog = (texto) => texto.replace(/ \(escuta por \d+ ms\)$/, '');
 test('Ler tudo (v3) no carro de demonstração: os 10 passos', async () => {
   const { r } = await lerDemo();
   assert.equal(r.erro, null);
-  assert.equal(r.versao, '4');
+  assert.equal(r.versao, VERSAO);
   assert.equal(PASSOS.length, 10);
   assert.deepEqual(r.passos.map((p) => p.estado), ['ok', 'ok', 'ok', 'ok', 'ok', 'nada', 'nada', 'ok', 'ok', 'ok']);
   assert.equal(r.testeAdaptador.tipo, 'cumpre');
@@ -134,7 +134,7 @@ test('todo comando que saiu passa na trava; a escuta para com espaço; o adaptad
 test('relatório v3 tem as seções novas, fala de AUSENTE e marca a demonstração', async () => {
   const { r, elm } = await lerDemo();
   const txt = textoRelatorio(r, elm.log);
-  assert.match(txt, /RELATÓRIO DO LEITOR I-MOTION \(v4, só leitura\)/);
+  assert.ok(txt.includes(`RELATÓRIO DO LEITOR I-MOTION (v${VERSAO}, só leitura)`));
   for (const s of ['PASSOS', 'ADAPTADOR', 'TESTE DO ADAPTADOR', 'FALHAS (OBD padrão)', 'ESCUTA DA REDE', 'CÂMBIO: SONDA VW TP2.0', 'MOTOR: PROTOCOLOS VW', 'MOTOR: LINHA K', 'CÂMBIO: LINHA K', 'PISTAS', 'AUSENTE', 'LOG BRUTO']) {
     assert.ok(txt.includes(s), s);
   }

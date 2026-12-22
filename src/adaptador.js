@@ -97,8 +97,10 @@ export async function testarAdaptador(elm, { motor = true } = {}) {
   }
 
   // 6. ATKW: mostra as palavras-chave ("1:xx 2:xx"). "OK" é sinal de comando fingido.
+  //    v5: antes de qualquer início da linha K, o ELM327 mostra "1:-- 2:--" (adaptador novo, 22/12/2026): também vale.
   const kw = await tentar(elm, 'ATKW');
   if (/1:\s*[0-9A-F]{2}\s*2:\s*[0-9A-F]{2}/i.test(kw)) anotar('KW', { cumpre: true, detalhe: 'mostra as palavras-chave' }, kw);
+  else if (/1:\s*--\s*2:\s*--/.test(kw)) anotar('KW', { cumpre: true, detalhe: 'mostra as palavras-chave no formato certo (ainda sem início da linha K)' }, kw);
   else if (so(kw, 'OK')) anotar('KW', { cumpre: false, detalhe: 'respondeu "OK" em vez de mostrar as palavras-chave' }, kw);
   else anotar('KW', { cumpre: null, detalhe: 'resposta sem palavras-chave: não deu para saber' }, kw);
 

@@ -138,7 +138,7 @@ test('rede escondida e câmbio só na linha K: ao vivo pela linha K, e o adaptad
   assert.ok(vivo.amostras.length >= 4, `${vivo.amostras.length} leituras`);
   const enviados = elm.log.slice(antes).filter((e) => e.dir === '>').map((e) => e.texto);
   assert.equal(enviados[0], 'ATPC');
-  assert.ok(enviados.includes('ATIIA02') && enviados.includes('1A9B'));
+  assert.ok(enviados.includes('ATIIA02') && enviados.includes('3E'), 'v5: abre a linha K com a sonda 3E');
   assert.equal(enviados.at(-1), '0100', 'volta ao protocolo automático no fim');
   semBloqueio(elm);
 });

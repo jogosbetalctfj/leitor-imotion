@@ -18,6 +18,17 @@ const DEMOS = {
   },
   // v4: a tomada não mostra a rede do câmbio; ele só fala pelo diagnóstico (TP2.0)
   diag: { cambio: 'tp20', semRedeCambio: true, cambioOBD: false },
+  // v5: imita o carro real com o adaptador novo (22/12/2026): rede da tomada calada, motor só no OBD padrão,
+  // câmbio acorda na linha K em 02 com as palavras 6B 8F. Responder no endereço 18 e pedir sessão é HIPÓTESE.
+  voyage: {
+    cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '18', sessaoK: true, motorK: false, motorTP20: false,
+    cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
+  },
+  // v5: o mesmo carro, com o câmbio calado depois do início (o que o adaptador novo viu na v4)
+  calado: {
+    cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: null, motorK: false, motorTP20: false,
+    cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
+  },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -181,7 +192,11 @@ function mostrarResultado(r) {
   const g1 = r.escuta?.cambio?.getriebe1;
   const [camb, cambPeq] = r.linhaK?.identificacao
     ? ['Sim', 'pela linha K']
-    : r.tp20?.abriu
+    : r.linhaK?.cabecalho
+      ? ['Em parte', 'linha K sem identificação']
+      : r.linhaK?.palavras && r.linhaK.protocolo === 'KWP2000'
+        ? ['Em parte', 'só o início da linha K']
+        : r.tp20?.abriu
       ? ['Sim', 'TP2.0 aberto']
       : cambioOBD
         ? ['Em parte', 'só OBD padrão']
@@ -278,8 +293,11 @@ function mostrarResultado(r) {
   }
   if (r.linhaK) {
     const k = r.linhaK;
-    if (k.identificacao) itens.push(`Linha K: ${k.identificacao}${k.protocolo ? ` (${k.protocolo})` : ''}.`);
+    const onde = k.cabecalho && k.cabecalho !== k.alvo ? `, no endereço ${k.cabecalho}` : '';
+    if (k.identificacao) itens.push(`Linha K: ${k.identificacao}${k.protocolo ? ` (${k.protocolo}${onde})` : ''}.`);
     else itens.push(`Linha K: ${k.palavras ? `palavras-chave ${k.palavras} (${k.protocolo}) · ` : ''}${k.erro ?? 'sem resposta'}.`);
+    if (k.cabecalho) itens.push(`Sessão de diagnóstico (linha K): ${k.sessao ?? 'não abriu'}.`);
+    if (k.falhas) itens.push(`Falhas do câmbio (linha K): ${k.falhas.quantidade}.`);
     for (const b of k.blocos) itens.push(`Bloco ${String(b.bloco).padStart(3, '0')} (linha K): ${b.campos.map(campo).join(' · ')}`);
   }
   if (cambioOBD) itens.push(`OBD padrão: respondeu em ${cambioOBD.id}${cambioOBD.nome ? ` (${cambioOBD.nome})` : ''}.`);
@@ -344,7 +362,8 @@ async function lerTudoUI() {
   desenharPassos(PASSOS.map((nome) => ({ nome, estado: 'espera', detalhe: '' })));
   estado('Lendo…', '', 'estado-leitura');
   try {
-    resultado = await lerTudo(elm, { demo: transporte.demo, aoPasso: (_i, _p, r) => desenharPassos(r.passos) });
+    // v5: na demonstração o módulo inventado não larga a sessão, então a espera da linha K (6 s no carro) é curta
+    resultado = await lerTudo(elm, { demo: transporte.demo, esperaK: transporte.demo ? 300 : 6000, aoPasso: (_i, _p, r) => desenharPassos(r.passos) });
     resultado.logAte = elm.log.length;
     mostrarResultado(resultado);
     $('texto-relatorio').textContent = textoAtual();
@@ -539,6 +558,8 @@ if (['1', ...Object.keys(DEMOS)].includes(params.get('demo'))) {
   // por 3 s; cambio=1 liga o do câmbio por 9 s (testes de tela)
   // v4: demo=diag (câmbio só pelo diagnóstico TP2.0); teste=1 roda o teste rápido do adaptador;
   // marcar=1 aperta Marcar aos 3 s do ao vivo do câmbio
+  // v5: demo=voyage (o carro real, com o câmbio respondendo no endereço 18: hipótese) e demo=calado (câmbio calado
+  // depois do início, como o adaptador novo viu na v4)
   conectar('demo')
     .then(() => (params.get('teste') === '1' ? testarAdaptadorUI() : params.get('auto') === '1' ? lerTudoUI() : null))
     .then(async () => {

@@ -60,7 +60,8 @@ const TP20_DESTINOS = new Set([0x01, 0x02]);
 export function kwpPermitido(b) {
   if (!b.length) return false;
   const s = b[0];
-  if (s === 0x10) return b.length === 2 && b[1] === 0x89; // sessão padrão da VW
+  // sessão de diagnóstico padrão: a da VW (89) e a da norma ISO 14230 (81). Fora: 85 (programação), 86 e o resto.
+  if (s === 0x10) return b.length === 2 && (b[1] === 0x89 || b[1] === 0x81);
   if (s === 0x1a) return b.length === 2; // identificação
   if (s === 0x18) return b.length === 4 && b[1] === 0x02; // falhas por status
   if (s === 0x21) return b.length === 2; // bloco de medição

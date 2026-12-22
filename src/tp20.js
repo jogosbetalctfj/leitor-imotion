@@ -77,7 +77,7 @@ export class CanalTP20 {
     }
     const texto = await this._mandar(hexBytes([this.modulo, 0xc0, 0x00, 0x10, 0x00, 0x03, 0x01]), 'tp20-abrir');
     const q = analisar(texto, '6').quadros.find((x) => x.id === resp && x.bytes[1] >= 0xd0 && x.bytes[1] <= 0xd8);
-    if (!q) return { ok: false, motivo: 'o câmbio não respondeu ao pedido de canal' };
+    if (!q) return { ok: false, motivo: `o ${this.modulo === 0x01 ? 'motor' : 'câmbio'} não respondeu ao pedido de canal` };
     const b = q.bytes;
     if (b[1] !== 0xd0) return { ok: false, motivo: `o câmbio recusou o canal (${hex2(b[1])})` };
     const rx = b[2] | ((b[3] & 0x07) << 8);

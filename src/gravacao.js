@@ -7,7 +7,7 @@ import { CanalTP20 } from './tp20.js';
 import { analisar, ehCAN11, hex2, hexBytes, lerBlocoKWP } from './protocolo.js';
 import { TempoEsgotado } from './elm.js';
 import { comprovado, cumpre, fingidos } from './adaptador.js';
-import { lista, voltarAoNormal } from './leitura.js';
+import { abrirLinhaK, lista, voltarAoNormal } from './leitura.js';
 
 async function tentar(elm, cmd, opcoes) {
   try {
@@ -44,9 +44,12 @@ export function fonteAoVivo(r) {
   if (r.tp20?.abriu && r.tp20.blocos?.length) {
     return { tipo: 'tp20', blocos: escolher(r.tp20.blocos), texto: 'pelo diagnóstico (TP2.0): blocos de medição do câmbio' };
   }
-  if (r.linhaK?.identificacao && r.linhaK.blocos?.length) {
+  if (r.linhaK?.cabecalho && r.linhaK.blocos?.length) {
+    const k = r.linhaK;
     return {
-      tipo: 'linhaK', baud: r.linhaK.baud === 9600 ? 96 : 10, blocos: escolher(r.linhaK.blocos),
+      tipo: 'linhaK', baud: k.baud === 9600 ? 96 : 10, blocos: escolher(k.blocos),
+      // v5: o endereço a que o câmbio respondeu e a sessão que ele aceitou no "Ler tudo"
+      cabecalho: k.cabecalho, sessao: k.sessaoPedido ?? null,
       texto: 'pela linha K: blocos de medição do câmbio',
     };
   }
@@ -126,11 +129,13 @@ export function criarAoVivoBlocos(elm, fonte, { aoAmostra = () => {} } = {}) {
 
   async function porLinhaK() {
     try {
-      for (const c of ['ATPC', 'ATSP4', `ATIB${fonte.baud ?? 10}`, 'ATIIA02', 'ATKW0', 'ATAL', 'ATSH8102F1']) await tentar(elm, c);
-      // o primeiro pedido faz o início lento (5 baud), cerca de 2,6 s
-      const id = analisar(await tentar(elm, '1A9B', { ctx: 'kwp', timeout: 15000 }), '4').quadros.find((x) => x.id === '02');
-      if (!id) throw new Error('o câmbio não respondeu pela linha K');
-      await ciclo(async (n) => analisar(await tentar(elm, `21${hex2(n)}`, { ctx: 'kwp', timeout: 4000 }), '4').quadros.find((x) => x.id === '02')?.bytes);
+      // o primeiro pedido faz o início lento (5 baud), cerca de 2,6 s; v5: no endereço que respondeu no "Ler tudo"
+      const cab = parseInt(fonte.cabecalho ?? '02', 16);
+      const k = await abrirLinhaK(elm, { endereco: 0x02, baud: fonte.baud ?? 10, cabecalhos: [cab], sondas: ['3E', '1A9B'] });
+      if (!k.cabecalho) throw new Error(`o câmbio não respondeu pela linha K (${k.erro ?? 'sem resposta'})`);
+      const pedir = async (cmd, timeout) => analisar(await tentar(elm, cmd, { ctx: 'kwp', timeout }), '4').quadros.find((x) => x.id === k.origem)?.bytes;
+      if (fonte.sessao) await pedir(fonte.sessao, 4000);
+      await ciclo((n) => pedir(`21${hex2(n)}`, 4000));
     } finally {
       await tentar(elm, 'ATPC');
       await voltarAoNormal(elm);

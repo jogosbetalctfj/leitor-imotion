@@ -12,6 +12,16 @@
 // falhasMotor: códigos do motor no modo 03 (2 bytes cada); padrão [[0x07, 0x00]] = P0700.
 // semRedeCambio: a tomada OBD não mostra as mensagens do câmbio (0x440/0x540), como num carro em que
 //   o painel faz de portão entre a tomada e a rede do motor e do câmbio (v4: câmbio ao vivo pelo diagnóstico).
+// v5, para imitar o carro real com o adaptador novo (22/12/2026):
+// redeCalada: a tomada não mostra mensagem nenhuma (a escuta não ouve nada).
+// motorTP20: o motor abre canal TP2.0 (padrão sim; no carro real, não).
+// kbK: palavras-chave do câmbio no início da linha K (padrão EF 8F; o carro real mandou 6B 8F).
+// cabecalhoK: endereço do cabeçalho a que o câmbio responde depois de acordar em 02 (padrão '02'; '18' é a
+//   hipótese da v5, o endereço SAE J2178 de câmbio; null = aceita o início e fica calado, como na v4).
+// sessaoK: falhas (18) e blocos (21) só depois de abrir a sessão (10 89 ou 10 81).
+// inicioIncompletoK: com ATKW1 o adaptador acusa que o fim do início não veio.
+// tensaoMv: tensão fixa na tomada (o carro real deu 12,3 V com a ignição ligada).
+// motorParado: ignição ligada e motor desligado (rotação 0), como na leitura real.
 import { hex2 } from './protocolo.js';
 
 const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
@@ -21,8 +31,11 @@ export class TransporteDemo {
   constructor({
     atraso = 20, repetir = true, cambio = 'linhaK', adaptador = 'bom', finge = null, motorK = null, cambioOBD = true,
     corta = [], falhasMotor = [[0x07, 0x00]], semRedeCambio = false,
+    redeCalada = false, motorTP20 = true, kbK = [0xef, 0x8f], cabecalhoK = '02', sessaoK = false, inicioIncompletoK = false,
+    tensaoMv = null, motorParado = false,
   } = {}) {
     this.semRedeCambio = semRedeCambio;
+    Object.assign(this, { redeCalada, motorTP20, kbK, cabecalhoK, sessaoK, inicioIncompletoK, tensaoMv, motorParado });
     this.cambioOBD = cambioOBD;
     this.corta = new Set(corta);
     this.falhasMotor = falhasMotor;
@@ -52,7 +65,9 @@ export class TransporteDemo {
     this.iia = '33';
     this.kInit = false;
     this.kAlvo = null;
-    this.kw = '1:00 2:00';
+    this.kw = '1:-- 2:--'; // como o ELM327 real antes de qualquer início da linha K
+    this.kwConfere = true; // ATKW1 é o padrão
+    this.kSessao = false;
     this.baud = 10;
   }
 
@@ -142,6 +157,10 @@ export class TransporteDemo {
     if (c === 'DPN') return [this.achou ? (this.proto === '0' ? 'A6' : this.proto) : `A${this.proto}`];
     if (c === 'DP') return [this.achou ? 'AUTO, ISO 15765-4 (CAN 11/500)' : 'AUTO'];
     if (c === 'KW') return [finge('KW') ? 'OK' : this.kw];
+    if ((m = c.match(/^KW([01])$/))) {
+      this.kwConfere = m[1] === '1';
+      return ['OK'];
+    }
     if ((m = c.match(/^([EHS])([01])$/))) {
       e[{ E: 'eco', H: 'cab', S: 'esp' }[m[1]]] = m[2] === '1';
       return ['OK'];
@@ -223,9 +242,9 @@ export class TransporteDemo {
     const t = (Date.now() - this.inicio) / 1000;
     const fase = Math.floor(t / 4) % 4; // alavanca: N, D, N, R (4 s cada)
     return {
-      rpm: Math.round(790 + 45 * Math.sin(t * 1.3)),
+      rpm: this.motorParado ? 0 : Math.round(790 + 45 * Math.sin(t * 1.3)),
       temp: Math.min(92, Math.round(55 + t * 0.6)),
-      mv: Math.round(13900 + 120 * Math.sin(t / 2)),
+      mv: this.tensaoMv ?? Math.round(13900 + 120 * Math.sin(t / 2)),
       alavanca: [6, 5, 6, 7][fase],
       marcha: [0, 1, 0, 7][fase],
     };
@@ -279,7 +298,7 @@ export class TransporteDemo {
       return linhas;
     }
     let saida = [];
-    const atende = b[0] === 0x01 || (b[0] === 0x02 && this.cambio === 'tp20');
+    const atende = (b[0] === 0x01 && this.motorTP20) || (b[0] === 0x02 && this.cambio === 'tp20');
     if (this.e.sh === '200' && b[1] === 0xc0 && atende) {
       this.tp = { seq: 0, modulo: b[0] };
       saida = [[`20${b[0]}`, [0x00, 0xd0, 0x00, 0x03, 0x40, 0x07, 0x01]]];
@@ -335,7 +354,7 @@ export class TransporteDemo {
   // Quem atende o início lento: motor (01) e câmbio (02) em KWP2000 a 10400; câmbio KW1281 só a 9600.
   _atendeK(alvo) {
     if (alvo === '01' && this.motorK && this.baud === 10) return { kb: [0xef, 0x8f] };
-    if (alvo === '02' && this.cambio === 'linhaK' && this.baud === 10) return { kb: [0xef, 0x8f] };
+    if (alvo === '02' && this.cambio === 'linhaK' && this.baud === 10) return { kb: this.kbK };
     if (alvo === '02' && this.cambio === 'kw1281' && this.baud === 96) return { kb: [0x01, 0x8a], kw1281: true };
     return null;
   }
@@ -345,14 +364,25 @@ export class TransporteDemo {
     const antes = [];
     if (!this.kInit) {
       const r = this._atendeK(this.iia);
-      this.kw = r ? `1:${hex2(r.kb[0])} 2:${hex2(r.kb[1])}` : '1:00 2:00';
+      this.kw = r ? `1:${hex2(r.kb[0])} 2:${hex2(r.kb[1])}` : '1:-- 2:--';
       if (!r || r.kw1281) return ['BUS INIT: ...ERROR']; // KW1281: o ELM327 recebe as palavras, mas não segue
+      if (this.kwConfere && this.inicioIncompletoK && this.iia === '02') return ['BUS INIT: ...ERROR'];
       this.kInit = true;
       this.kAlvo = this.iia;
+      this.kSessao = false;
       antes.push('BUS INIT: ...OK');
     }
-    const ecu = parseInt(this.kAlvo, 16);
-    const d = this._kwp(b, ecu);
+    // v5: o módulo só responde ao endereço do cabeçalho que ele espera (o 2º byte do ATSH de 3 bytes)
+    const destino = /^[0-9A-F]{6}$/.test(this.e.sh ?? '') ? this.e.sh.slice(2, 4) : this.kAlvo;
+    const ouve = this.kAlvo === '02' ? this.cabecalhoK : this.kAlvo;
+    if (!ouve || destino !== ouve) return [...antes, 'NO DATA'];
+    const ecu = parseInt(ouve, 16);
+    let d;
+    if (b[0] === 0x10 && (b[1] === 0x89 || b[1] === 0x81) && b.length === 2) {
+      this.kSessao = true;
+      d = [0x50, b[1]];
+    } else if (this.sessaoK && !this.kSessao && (b[0] === 0x18 || b[0] === 0x21)) d = [0x7f, b[0], 0x80];
+    else d = this._kwp(b, parseInt(this.kAlvo, 16));
     const cab = d.length <= 63 ? [0x80 | d.length, 0xf1, ecu] : [0x80, 0xf1, ecu, d.length];
     const q = [...cab, ...d];
     q.push(q.reduce((s, x) => s + x, 0) & 0xff);
@@ -376,6 +406,7 @@ export class TransporteDemo {
   }
 
   _rede() {
+    if (this.redeCalada) return [];
     const rede = [[0x1a0, 4], [0x280, 8], [0x288, 4], [0x320, 2], [0x440, 4], [0x540, 2], [0x5a0, 1]];
     return this.semRedeCambio ? rede.filter(([id]) => id !== 0x440 && id !== 0x540) : rede;
   }
