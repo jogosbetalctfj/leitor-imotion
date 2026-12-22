@@ -123,4 +123,12 @@ footer a { color: var(--marca); }
 .escolha-blocos input:focus { outline: 2px solid var(--marca); outline-offset: 1px; }
 .escolha-blocos input:disabled { opacity: .6; }
 .escolha-blocos .nota { margin: 0; }
+/* v7.1: escolher os blocos por toque, e a linha das falhas e da tensão no ao vivo */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-width: 44px; min-height: 40px; padding: 6px 8px; border: 1px solid var(--linha); border-radius: 999px; background: var(--cartao); color: var(--tinta); font: inherit; font-size: .95rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.chip.ligado { background: var(--marca); border-color: var(--marca); color: #fff; font-weight: 700; }
+.chip:disabled { opacity: .6; cursor: default; }
+.chip:focus-visible { outline: 2px solid var(--marca); outline-offset: 2px; }
+.extras-vivo { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--marca-clara); font-size: .9rem; font-weight: 600; overflow-wrap: anywhere; }
+.linha-tempo li.falhas, #mudancas li.falhas { background: #fdecea; border-radius: 6px; font-weight: 700; color: #7a1c12; }
 .linha-tempo li.marca { background: #fff4d6; border-radius: 6px; font-weight: 700; color: #5c3700; }

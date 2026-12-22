@@ -13,7 +13,7 @@ import { comprovado, cumpre, fingidos, testarAdaptador } from './adaptador.js';
 // v4: teste rápido do adaptador (para quem acabou de comprar um) e câmbio ao vivo pelo diagnóstico (gravacao.js).
 // v5: linha K como no carro real de 22/12/2026 (o câmbio aceitou o início em 02 e ficou calado ao 1º pedido):
 // procura o endereço do cabeçalho (02 e 18), abre a sessão (10 89 ou 10 81) e confere o fim do início (ATKW1).
-export const VERSAO = '7';
+export const VERSAO = '7.1';
 
 export const PASSOS = [
   'Adaptador',

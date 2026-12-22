@@ -33,8 +33,8 @@ const semBloqueio = (elm) => assert.ok(!elm.log.some((e) => e.dir === 'x'), 'nen
 // O bloco do relatório como o real chegou: 61, número, e 4 campos de 3 bytes (tipo, a, b)
 const bloco = (n, ...campos) => [0x61, n, ...campos.flat()];
 
-test('versão 7', () => {
-  assert.equal(L.VERSAO, '7');
+test('versão 7 ou mais nova', () => {
+  assert.ok(Number(L.VERSAO) >= 7, L.VERSAO);
 });
 
 test('falhas: recusado o formato VW (7F 18 12), tenta o próximo pedido de leitura e para no 1º que responde', async () => {
@@ -135,7 +135,7 @@ test('ao vivo: o site sugere 4 blocos com unidade + 2 com letras (no Marelli: 4,
   assert.equal(f.tipo, 'linhaK');
   assert.deepEqual(f.blocos, [4, 5, 6, 7, 8, 9]);
   assert.deepEqual(f.disponiveis, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-  assert.equal(G.MAX_BLOCOS_VIVO, 6);
+  assert.ok(G.MAX_BLOCOS_VIVO >= 6, 'cabem os 6 sugeridos');
   // sem nenhuma fórmula conhecida (como na v6), ficam os primeiros
   const crus = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ bloco: n, campos: [{ tipo: 0x25, a: 0, b: 0 }] }));
   assert.deepEqual(G.escolherBlocos(crus), [1, 2, 3, 4, 5, 6]);
@@ -143,7 +143,7 @@ test('ao vivo: o site sugere 4 blocos com unidade + 2 com letras (no Marelli: 4,
 
 test('ao vivo: a lista digitada vale, sem repetir, até 6, só com blocos que existem', () => {
   assert.deepEqual(G.lerListaBlocos('2, 7 ,8;10 2'), [2, 7, 8, 10]);
-  assert.deepEqual(G.lerListaBlocos('1 2 3 4 5 6 7 8'), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(G.lerListaBlocos('1 2 3 4 5 6 7 8 9 10 11 12'), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].slice(0, G.MAX_BLOCOS_VIVO));
   assert.equal(G.lerListaBlocos('abc, 0, 300'), null);
   assert.equal(G.lerListaBlocos(''), null);
   const fonte = { blocos: [4, 5, 6, 7, 8, 9], disponiveis: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] };

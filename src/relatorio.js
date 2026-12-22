@@ -394,6 +394,14 @@ export function textoRelatorio(r, log = []) {
   if (vb) {
     t();
     t(`CÂMBIO AO VIVO PELO DIAGNÓSTICO (${vb.fonte === 'tp20' ? 'TP2.0' : 'linha K'}; blocos ${vb.blocos.map((n) => String(n).padStart(3, '0')).join(', ')}; ${vb.leituras} leitura(s); cada mudança, em segundos desde o início)`);
+    // v7.1: as falhas e a tensão relidas durante o ao vivo
+    if (vb.pedidoFalhas) {
+      t(`- falhas relidas a cada 5 s pelo pedido ${vb.pedidoFalhas.match(/../g).join(' ')}: ${vb.leiturasFalhas?.length ?? 0} leitura(s); cada mudança de falha ou de estado aparece como FALHAS`);
+    } else if (vb.leiturasFalhas) t('- falhas: não relidas (o "Ler tudo" não conseguiu ler a memória de falhas)');
+    if (vb.tensoes?.length) {
+      const vs = vb.tensoes.map((x) => x.v);
+      t(`- tensão na tomada (ATRV, a cada 5 s): de ${num(Math.min(...vs))} V a ${num(Math.max(...vs))} V em ${vs.length} leitura(s)`);
+    }
     if (!vb.mudancas.length) t('- nenhuma leitura de bloco');
     for (const l of linhasAoVivo(vb.mudancas)) t(`- ${num(l.s)} s: ${l.oque === 'MARCA' ? `MARCA: ${l.texto}` : `${l.oque}: ${l.texto}`}`);
     if (vb.erro) t(`- parou: ${vb.erro}`);

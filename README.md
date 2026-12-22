@@ -47,6 +47,21 @@ Os passos que dependem de um comando fingido são pulados, com o motivo escrito.
 
 O botão **Marcar** põe na linha do tempo o momento em que aparece "Falha no sistema" no painel. A linha do tempo vai para o relatório e para uma planilha (CSV). Só pedidos de leitura: sessão padrão (10 89), identificação (1A 9B) e blocos (21 xx), os mesmos do "Ler tudo".
 
+## Versão 7.1: falhas e tensão relidas durante o ao vivo
+
+No teste real da versão 7 (22/12/2026, 21:25 UTC) o câmbio deu a memória de falhas pelo pedido 18 00 FF 00: P060A, P0810 e P175D. No ao vivo, a "Falha no sistema" apareceu 3 a 6 s depois de cada engate (D e R), sem nada mudar nos blocos 4 a 9. A versão 7.1, só leitura como as outras:
+
+| O quê | Como |
+|---|---|
+| Falhas no ao vivo | A cada 5 s, entre uma volta nos blocos e a outra, relê a memória de falhas com o mesmo pedido que funcionou no "Ler tudo". Cada mudança de falha ou de estado entra na linha do tempo como FALHAS, junto das marcas. |
+| Tensão no ao vivo | No mesmo intervalo, lê a tensão na tomada (ATRV). Entra na linha do tempo quando muda 0,3 V ou mais; o relatório dá a menor e a maior. |
+| Escolher os blocos | Os blocos que responderam viram botões: toque para pôr ou tirar. Até 8 (o site sugere 6). O campo de texto continua valendo. |
+| Link com a lista | `?blocos=5,7,8,10` no endereço já deixa a lista escolhida depois de cada "Ler tudo", também no carro de verdade. Bloco que não respondeu fica de fora, com aviso. |
+| Descrições | P060A (SAE: processador de monitoramento interno do módulo) e P175D (texto da VW no câmbio DSG: "embreagem 1 abre sem comando"; no I-Motion é INFERÊNCIA). |
+| Fórmulas | 0x34 = Nm (b·0,02·a − a) e 0x4B = número de 16 bits, da mesma tabela do kw1281test. |
+
+Demonstração: `?demo=marelli&auto=1&blocos=2,4,7,8,10,11` (as 3 falhas da v7, com o estado inventado mudando quando engata).
+
 ## Versão 7: memória de falhas, blocos com unidade e o ao vivo escolhido
 
 No teste real da versão 6 (22/12/2026, 20:40 UTC) o câmbio respondeu no endereço 1A (o da faixa de câmbio da SAE J2178), depois da pausa. Ele se identificou como Magneti Marelli 0C3 927 735 D ("MARELLI C348V SQ200"), abriu a sessão 10 89 e deu os 12 blocos de medição. Só a memória de falhas não veio: o pedido da VW (18 02 FF 00) foi recusado com 7F 18 12 ("formato não suportado"). A versão 7 muda quatro coisas, todas só de leitura:

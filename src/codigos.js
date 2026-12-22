@@ -4,6 +4,13 @@
 
 const SAE = {
   P0560: 'Tensão do sistema (bateria)',
+  P0601: 'Módulo de controle: erro na soma de verificação da memória',
+  P0604: 'Módulo de controle: erro na memória RAM',
+  P0605: 'Módulo de controle: erro na memória ROM',
+  P0606: 'Módulo de controle: processador',
+  P060A: 'Módulo de controle: desempenho do processador de monitoramento interno',
+  P060B: 'Módulo de controle: desempenho da conversão analógico-digital',
+  P060C: 'Módulo de controle: desempenho do processador principal',
   P0562: 'Tensão do sistema baixa',
   P0563: 'Tensão do sistema alta',
   P0571: 'Interruptor do freio "A": circuito',
@@ -64,6 +71,12 @@ const SAE = {
   U0101: 'Perda de comunicação com o módulo do câmbio',
 };
 
+// v7.1: códigos da VW (P1xxx) com texto publicado pela VW em OUTRO câmbio. A VW numera os P1 dela, então o
+// texto costuma valer para os outros câmbios da marca, mas no I-Motion é INFERÊNCIA até aparecer fonte dele.
+const VW = {
+  P175D: ['Embreagem 1 abre sem comando (posição pedida não bate com a real)', 'texto da VW no câmbio DSG (ecutesting.com); no I-Motion é INFERÊNCIA'],
+};
+
 const FORUM = {
   P175F: 'Ponto de contato da embreagem',
   P1779: 'Rotação do eixo de entrada',
@@ -71,7 +84,8 @@ const FORUM = {
 
 // Famílias que ajudam a pensar na causa (INFERÊNCIA, não diagnóstico).
 const FAMILIAS = [
-  [/^P080[5-9]$|^P0810$|^P090[0-3]$|^P175F$/, 'embreagem (posição, atuador, ponto de contato)'],
+  [/^P080[5-9]$|^P0810$|^P090[0-3]$|^P175[DF]$/, 'embreagem (posição, atuador, ponto de contato)'],
+  [/^P060[0-9A-F]$/, 'o próprio módulo (processador, memória)'],
   [/^P090[4-9]$|^P091\d$/, 'seleção e engate de marchas'],
   [/^P094[4-8]$/, 'pressão hidráulica, bomba ou acumulador'],
   [/^P0949$/, 'aprendizado do câmbio'],
@@ -88,6 +102,7 @@ const FAMILIAS = [
 export function descrever(codigo) {
   const c = String(codigo).slice(0, 5).toUpperCase();
   if (SAE[c]) return { texto: SAE[c], fonte: 'SAE genérico' };
+  if (VW[c]) return { texto: VW[c][0], fonte: VW[c][1] };
   if (FORUM[c]) return { texto: FORUM[c], fonte: 'relato de fórum, não é definição oficial' };
   if (/^P[13]/.test(c)) return { texto: 'código do fabricante (sem descrição pública confirmada)', fonte: 'AUSENTE' };
   return { texto: 'sem descrição nesta lista', fonte: 'AUSENTE' };

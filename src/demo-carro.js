@@ -68,13 +68,15 @@ export class TransporteDemo {
     corta = [], falhasMotor = [[0x07, 0x00]], semRedeCambio = false,
     redeCalada = false, motorTP20 = true, kbK = [0xef, 0x8f], cabecalhoK = '02', sessaoK = false, inicioIncompletoK = false,
     tensaoMv = null, motorParado = false, pausaK = 0, funcionalK = false, exigeSessaoK = false,
-    semSIK = false, siErroK = false, falhasK = '1802FF00', blocosK = null,
+    semSIK = false, siErroK = false, falhasK = '1802FF00', blocosK = null, falhasVivoK = false,
   } = {}) {
     this.semRedeCambio = semRedeCambio;
     Object.assign(this, { redeCalada, motorTP20, kbK, cabecalhoK, sessaoK, inicioIncompletoK, tensaoMv, motorParado });
     Object.assign(this, { pausaK, funcionalK, exigeSessaoK, semSIK, siErroK });
     // v7: o único pedido de falhas que o módulo aceita (os outros de leitura dão 7F xx 12) e o jeito dos blocos
     Object.assign(this, { falhasK, blocosK });
+    // v7.1: as 3 falhas do câmbio real (P060A, P0810, P175D), com o estado inventado mudando quando engata
+    this.falhasVivoK = falhasVivoK;
     this.cambioOBD = cambioOBD;
     this.corta = new Set(corta);
     this.falhasMotor = falhasMotor;
@@ -389,7 +391,14 @@ export class TransporteDemo {
       return [0x5a, 0x9b, ...bytesDe(txt), 0x00, 0x00];
     }
     // v7: falhas só pelo formato que este módulo aceita; resposta positiva = serviço + 0x40 (58, 57 ou 53)
-    if ([0x18, 0x17, 0x13].includes(k[0])) return chave === this.falhasK ? [k[0] + 0x40, 0x01, 0x17, 0x5f, 0x24] : [0x7f, k[0], 0x12];
+    if ([0x18, 0x17, 0x13].includes(k[0])) {
+      if (chave !== this.falhasK) return [0x7f, k[0], 0x12];
+      if (this.falhasVivoK) {
+        const e = this._vivo().marcha !== 0 ? 0x21 : 0x20; // inventado: o estado muda com a marcha engatada
+        return [k[0] + 0x40, 0x03, 0x06, 0x0a, 0x20, 0x08, 0x10, e, 0x17, 0x5d, e];
+      }
+      return [k[0] + 0x40, 0x01, 0x17, 0x5f, 0x24];
+    }
     // blocos com valores que mudam (inventados): rotação segue o motor; o 1º campo do 002 segue a alavanca
     const v = this._vivo();
     if (k[0] === 0x21 && k.length === 2 && this.blocosK === 'marelli') {

@@ -3,7 +3,9 @@ import { ELM } from './elm.js';
 import { TransporteSerial, temSerial } from './transporte.js';
 import { TransporteDemo } from './demo-carro.js';
 import { PASSOS, PASSOS_TESTE, criarAoVivo, lerTudo, paraCSV, testarSoAdaptador } from './leitura.js';
-import { blocosDoAoVivo, criarAoVivoBlocos, csvAoVivo, fonteAoVivo, linhasAoVivo } from './gravacao.js';
+import {
+  MAX_BLOCOS_VIVO, blocosDoAoVivo, criarAoVivoBlocos, csvAoVivo, fonteAoVivo, lerListaBlocos, linhasAoVivo,
+} from './gravacao.js';
 import { criarAoVivoCambio } from './escuta.js';
 import { cambioRespondeu, codigosLidos, memoriaCambio, pistas, textoRelatorio } from './relatorio.js';
 import { fingidos } from './adaptador.js';
@@ -35,11 +37,11 @@ const DEMOS = {
     cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '02', pausaK: 300, sessaoK: true, motorK: false, motorTP20: false,
     cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
   },
-  // v7: o câmbio que respondeu na v6 (22/12/2026): calado no 02 e no 18, responde no 1A. Falhas só por outro formato
-  // da norma (18 00 FF 00 é HIPÓTESE: o real recusou 18 02 FF 00 com 7F 18 12). 12 blocos com os tipos de campo
-  // reais (letras, °C, bar, A, números) e valores inventados que mudam com a alavanca.
+  // v7: o câmbio que respondeu na v6 (22/12/2026): calado no 02 e no 18, responde no 1A. Falhas pelo 18 00 FF 00
+  // (o real confirmou na v7). 12 blocos com os tipos de campo reais (letras, °C, bar, A, números) e valores
+  // inventados que mudam com a alavanca. v7.1: as 3 falhas da v7 (P060A, P0810, P175D), estado inventado.
   marelli: {
-    cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '1A', falhasK: '1800FF00', blocosK: 'marelli', motorK: false,
+    cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '1A', falhasK: '1800FF00', blocosK: 'marelli', falhasVivoK: true, motorK: false,
     motorTP20: false, cambioOBD: false, redeCalada: true, tensaoMv: 12200, falhasMotor: [],
   },
   // v6, HIPÓTESE: o câmbio responde num endereço da faixa 18 a 1F e se revela à pergunta para todos (C1 33 F1)
@@ -61,6 +63,8 @@ let resultado = null;
 let vivo = null;
 let vivoCambio = null;
 let blocosDigitados = null; // v7: a lista de blocos que a pessoa digitou para o ao vivo (null = a do site)
+// v7.1: o link pode trazer a lista pronta (?blocos=5,7,8): vale no carro de verdade, depois de cada "Ler tudo"
+const blocosDoLink = lerListaBlocos(params.get('blocos'));
 let ocupado = false;
 let telaAcesa = null;
 const logLinhas = [];
@@ -115,8 +119,8 @@ function atualizarBotoes() {
   const lista = $('blocos-escolhidos');
   $('escolha-blocos').hidden = !porBlocos;
   lista.disabled = rodandoCambio;
-  if (porBlocos && !blocosDigitados && document.activeElement !== lista) lista.value = fonte.blocos.join(', ');
-  if (porBlocos) $('blocos-existem').textContent = `Responderam no "Ler tudo": ${fonte.disponiveis.join(', ')}.`;
+  if (porBlocos && document.activeElement !== lista) lista.value = blocosDigitados ?? fonte.blocos.join(', ');
+  if (porBlocos) desenharChips(fonte, rodandoCambio);
   for (const id of ['bt-copiar', 'bt-baixar', 'bt-json']) $(id).disabled = !resultado;
   $('bt-csv').disabled = !vivo?.amostras.length || rodandoMotor;
   for (const id of ['bt-conectar', 'bt-todos', 'bt-demo']) $(id).disabled = ocupado || rodando;
@@ -395,7 +399,7 @@ async function lerTudoUI() {
   estado('Lendo…', '', 'estado-leitura');
   try {
     // v5: na demonstração o módulo inventado não larga a sessão, então a espera da linha K (6 s no carro) é curta
-    blocosDigitados = null; // leitura nova, blocos novos: volta a sugestão do site
+    blocosDigitados = blocosDoLink?.join(', ') ?? null; // leitura nova: a lista do link ou a sugestão do site
     resultado = await lerTudo(elm, { demo: transporte.demo, esperaK: transporte.demo ? 300 : 6000, aoPasso: (_i, _p, r) => desenharPassos(r.passos) });
     resultado.logAte = elm.log.length;
     mostrarResultado(resultado);
@@ -478,10 +482,45 @@ function mostrarMudancas(mudancas) {
       const l = linhas[i];
       const g1 = m.estado?.getriebe1;
       const alerta = g1 && (g1.falhaGuardada || ![0, 5, 6, 7].includes(g1.emergenciaCodigo));
-      const li = el('li', m.marca ? 'marca' : '');
-      const txt = m.marca ? `MARCA: ${l.texto}` : m.bloco !== undefined ? `${l.oque}: ${l.texto}` : l.texto;
+      const li = el('li', m.marca ? 'marca' : m.falhas !== undefined ? 'falhas' : '');
+      const txt = m.marca ? `MARCA: ${l.texto}` : m.estado ? l.texto : `${l.oque}: ${l.texto}`;
       li.append(el('span', 't', `${num(m.s)} s`), el('span', alerta ? 'alerta' : '', txt));
       return li;
+    }),
+  );
+}
+
+// v7.1: os blocos que responderam viram botões: toque para pôr ou tirar do ao vivo (até 8). O campo de texto
+// continua valendo; os dois mostram a mesma lista.
+let chipsDesenhados = '';
+function desenharChips(fonte, travado) {
+  const lista = $('blocos-escolhidos');
+  const pedidos = lerListaBlocos(lista.value) ?? fonte.blocos;
+  const escolhidos = pedidos.filter((n) => fonte.disponiveis.includes(n));
+  const fora = pedidos.filter((n) => !fonte.disponiveis.includes(n));
+  const chave = `${fonte.disponiveis.join(',')}|${pedidos.join(',')}|${travado}`;
+  if (chave === chipsDesenhados) return;
+  chipsDesenhados = chave;
+  $('blocos-existem').textContent = `Responderam no "Ler tudo": ${fonte.disponiveis.length} blocos. Escolhidos: ${escolhidos.length} de até ${MAX_BLOCOS_VIVO}.${fora.length ? ` Ficam de fora (não responderam): ${fora.join(', ')}.` : ''}`;
+  $('blocos-chips').replaceChildren(
+    ...fonte.disponiveis.map((n) => {
+      const b = el('button', escolhidos.includes(n) ? 'chip ligado' : 'chip', String(n));
+      b.type = 'button';
+      b.disabled = travado;
+      b.setAttribute('aria-pressed', String(escolhidos.includes(n)));
+      b.onclick = () => {
+        const atual = (lerListaBlocos(lista.value) ?? fonte.blocos).filter((x) => fonte.disponiveis.includes(x));
+        let novo;
+        if (atual.includes(n)) novo = atual.filter((x) => x !== n);
+        else if (atual.length >= MAX_BLOCOS_VIVO) {
+          $('blocos-existem').textContent = `Já são ${MAX_BLOCOS_VIVO} blocos: tire um antes de pôr o ${n}.`;
+          return;
+        } else novo = [...atual, n].sort((x, y) => x - y);
+        lista.value = novo.join(', ');
+        blocosDigitados = novo.length ? lista.value : null;
+        desenharChips(fonte, travado);
+      };
+      return b;
     }),
   );
 }
@@ -512,7 +551,18 @@ async function alternarCambio() {
     if (foraDaLista.length) aviso = ` Ficaram de fora (não responderam no "Ler tudo"): ${foraDaLista.join(', ')}.`;
     $('blocos-escolhidos').value = blocos.join(', ');
     const atual = new Map();
+    $('extras-vivo').hidden = false;
+    $('extras-vivo').textContent = fonte.pedidoFalhas
+      ? 'Falhas e tensão: a 1ª leitura sai depois da 1ª volta nos blocos.'
+      : 'Tensão: a 1ª leitura sai depois da 1ª volta nos blocos. (As falhas não foram lidas no "Ler tudo", então não são relidas aqui.)';
     vivoCambio = criarAoVivoBlocos(elm, fonte, {
+      aoExtra: ({ falhas, tensao }) => {
+        const partes = [];
+        if (fonte.pedidoFalhas) partes.push(`Falhas agora: ${falhas ?? 'sem resposta'}`);
+        if (tensao !== null) partes.push(`tensão na tomada: ${num(tensao, 1)} V`);
+        $('extras-vivo').textContent = `${partes.join(' · ')} (relidas a cada 5 s)`;
+        mostrarMudancas(vivoCambio.mudancas);
+      },
       aoAmostra: (a) => {
         atual.set(a.bloco, a.texto);
         mostrarBlocos(atual);
@@ -547,6 +597,8 @@ async function alternarCambio() {
   if (porBlocos) {
     resultado.cambioAoVivoBlocos = {
       fonte: fonte.tipo, blocos: fonte.blocos, mudancas: vivoCambio.mudancas, leituras: vivoCambio.amostras.length, erro: vivoCambio.erro,
+      // v7.1: as releituras das falhas e da tensão
+      pedidoFalhas: fonte.pedidoFalhas ?? null, leiturasFalhas: vivoCambio.leiturasFalhas, tensoes: vivoCambio.tensoes,
     };
   } else resultado.cambioAoVivo = { mudancas: vivoCambio.mudancas };
   mostrarResultado(resultado);
@@ -571,6 +623,8 @@ $('bt-csv-cambio').onclick = () => baixar(`cambio-ao-vivo-${carimbo()}.csv`, `\u
 $('bt-vivo').onclick = alternarVivo;
 $('blocos-escolhidos').oninput = (e) => {
   blocosDigitados = e.target.value.trim() ? e.target.value : null;
+  const fonte = fonteAoVivo(resultado);
+  if (fonte.disponiveis) desenharChips(fonte, false);
 };
 $('blocos-escolhidos').onblur = atualizarBotoes;
 $('bt-cambio').onclick = alternarCambio;
@@ -612,10 +666,6 @@ if (['1', ...Object.keys(DEMOS)].includes(params.get('demo'))) {
     .then(async () => {
       if (!resultado?.protocolo?.ok || resultado.soAdaptador) return;
       if (params.get('cambio') === '1') {
-        if (params.get('blocos')) {
-          $('blocos-escolhidos').value = params.get('blocos');
-          blocosDigitados = params.get('blocos');
-        }
         const fim = alternarCambio();
         if (params.get('marcar') === '1') setTimeout(() => $('bt-marcar').click(), 3000);
         setTimeout(() => vivoCambio?.parar(), 9000);
