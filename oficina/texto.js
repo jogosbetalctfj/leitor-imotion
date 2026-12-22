@@ -4,7 +4,8 @@ import { nomeDaFalha } from './falhas.js';
 import { VERSAO } from './leitura-oficina.js';
 
 export const COMBUSTIVEIS = ['Gasolina', 'Etanol', 'Misturado', 'GNV', 'Diesel', 'Não sei'];
-export const QUEIXAS = ['Luz acesa', 'Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', 'Câmbio', 'Revisão', 'Outra coisa'];
+const NO_CAMBIO = 'Câmbio ou embreagem';
+export const QUEIXAS = ['Luz acesa', 'Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', NO_CAMBIO, 'Revisão', 'Outra coisa'];
 export const ANOS = ['Até 2008', '2009 ou 2010', '2011 em diante', 'Não sei'];
 export const grupoDoAno = (ano) => (!ano ? null : ano <= 2008 ? ANOS[0] : ano <= 2010 ? ANOS[1] : ANOS[2]);
 
@@ -70,7 +71,23 @@ export const emFrase = (lista) => (lista.length > 1 ? `${lista.slice(0, -1).join
 
 // O módulo do câmbio às vezes responde ao OBD padrão, mas só com o básico (7E9 no CAN, 18 na linha K).
 const CAMBIO = /^(7E9|18|18DAF118)$/;
-export const foraDoAlcance = (r) => [r.modulos.some((id) => CAMBIO.test(id)) ? 'detalhes do câmbio' : 'câmbio', 'ABS', 'airbag', 'painel'];
+const cambioRespondeu = (r) => r.modulos.some((id) => CAMBIO.test(id));
+export const foraDoAlcance = (r) => [cambioRespondeu(r) ? 'detalhes do câmbio' : 'câmbio', 'ABS', 'airbag', 'painel'];
+
+// Carro que veio pelo câmbio pode sair desta leitura sem falha nenhuma. O I-Motion, câmbio da Volkswagen, tem leitor próprio neste site.
+// null: a queixa é outra. leitor: mostrar o caminho até ele, também quando a central não disse a marca. \u2011 é o hífen que não quebra a linha.
+export function avisoDoCambio({ queixas, leitura: r }) {
+  if (!queixas.includes(NO_CAMBIO)) return null;
+  const marca = r.carro?.marca;
+  const leitor = !marca || marca === 'Volkswagen';
+  const [titulo, porque] = cambioRespondeu(r)
+    ? ['Do câmbio, esta leitura só traz o básico', 'Os detalhes ficam no módulo dele.']
+    : ['O defeito do câmbio não aparece nesta leitura', 'Ela é só do motor.'];
+  const saida = leitor
+    ? 'Para Volkswagen I\u2011Motion, este site tem um leitor do câmbio. Comece nele por "Só testar o adaptador": nem todo adaptador lê o câmbio.'
+    : 'Câmbio automático ou automatizado pede um scanner que leia o módulo dele.';
+  return { titulo, texto: `${porque} ${saida}`, leitor };
+}
 
 const MOTIVO = {
   'não suportado': 'o carro disse que não oferece essa lista',

@@ -11,7 +11,7 @@ import { ligarCarro } from '../src/leitura.js';
 import { ascii, codigoDTC, ehCAN, hex2, lerDTCs, lerStatus, mensagens } from '../src/protocolo.js';
 import { descartarChassi, marcaEAno } from './chassi.js';
 
-export const VERSAO = 'ensaio 3';
+export const VERSAO = 'ensaio 4';
 export const PASSOS = ['Falando com o adaptador', 'Chamando o carro', 'Lendo as falhas', 'Lendo o retrato da falha', 'Lendo os sensores'];
 
 const porcento = (a) => (a * 100) / 255;

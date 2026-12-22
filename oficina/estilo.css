@@ -83,6 +83,7 @@ button { font: inherit; }
 }
 .cheio { background: var(--marca); color: #fff; }
 .contorno { background: var(--papel); color: var(--marca); }
+a.contorno { display: grid; place-content: center; text-align: center; text-decoration: none; }
 .leve { background: var(--papel); color: var(--marca); border-color: var(--linha); font-weight: 600; font-size: .95rem; min-height: 48px; }
 .perigo { color: var(--erro); }
 .largo { width: 100%; }
@@ -148,7 +149,7 @@ input[type="text"] { width: 100%; min-height: 50px; padding: 8px 12px; border: 2
 .ausentes { padding-left: 20px; display: grid; gap: 4px; font-size: .95rem; }
 
 .pergunta { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
-.pergunta + .pergunta { margin-top: 14px; }
+#envio-perguntas > * + * { margin-top: 14px; }
 .pergunta legend { padding: 0; font-weight: 700; margin-bottom: 8px; }
 .pergunta small { font-weight: 400; color: var(--suave); }
 .opcoes { display: flex; flex-wrap: wrap; gap: 8px; }

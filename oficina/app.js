@@ -8,7 +8,7 @@ import { nomeDaFalha } from './falhas.js';
 import { PASSOS, lerMotor, veredito } from './leitura-oficina.js';
 import { TransporteLembrado, motivoDaAbertura } from './ligacao.js';
 import {
-  ANOS, COMBUSTIVEIS, QUEIXAS, aquecimento, ausentes, carroPelaCentral, dataHora, emFrase, foraDoAlcance, medidas, navegador, notaDoMotorFrio, numero, outroModulo, textoDaFalha,
+  ANOS, COMBUSTIVEIS, QUEIXAS, aquecimento, ausentes, avisoDoCambio, carroPelaCentral, dataHora, emFrase, foraDoAlcance, medidas, navegador, notaDoMotorFrio, numero, outroModulo, textoDaFalha,
   textoDaLeitura, valor,
 } from './texto.js';
 
@@ -40,6 +40,7 @@ function el(tag, classe, texto) {
   return e;
 }
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const maiuscula = (t) => t[0].toUpperCase() + t.slice(1);
 const junto = (s) => valor(s).replace(' ', '\u00a0'); // número e unidade na mesma linha
 
 // ---------- telas ----------
@@ -294,14 +295,14 @@ function abrirLeitura(caso) {
     const tom = f.tipos.some((t) => t !== 'pendente') ? 'falha' : 'pendente';
     l.append(el('span', 'codigo', f.codigo), el('span', `tipo tom-${tom}`, emFrase(f.tipos)));
     const { texto } = nomeDaFalha(f.codigo);
-    d.append(l, el('p', 'texto', texto[0].toUpperCase() + texto.slice(1)));
+    d.append(l, el('p', 'texto', maiuscula(texto)));
     const m = outroModulo(r, f);
     if (m) d.append(el('p', 'modulo', `Veio de outro módulo do carro (${m}), não do motor.`));
     return d;
   }));
   $('proximo').textContent = r.falhas.length
     ? 'O código mostra onde dói, não qual peça trocar. Mande a leitura: o que testar primeiro volta pelo WhatsApp.'
-    : veredito(r) === 'limpa' ? 'O carro tem sintoma mesmo sem código? Mande a leitura também.' : '';
+    : veredito(r) === 'limpa' ? `${maiuscula(emFrase(foraDoAlcance(r)))} não entram nesta leitura. O carro tem sintoma mesmo sem código? Mande a leitura também.` : '';
 
   $('bloco-retrato').hidden = !r.retrato.valores.length;
   $('retrato-titulo').textContent = `Quando a ${r.retrato.codigo} apareceu`;
@@ -340,8 +341,21 @@ function abrirLeitura(caso) {
   mostrar('resultado');
 }
 
+// Aparece junto da pergunta, na hora de mandar, e fica na tela da leitura.
+function pintarCambio(caso, onde = $('cambio')) {
+  const aviso = avisoDoCambio(caso);
+  onde.hidden = !aviso;
+  if (!aviso) return;
+  const link = el('a', 'contorno', 'Abrir o leitor do câmbio');
+  link.href = '../';
+  link.target = '_blank'; // a leitura do motor continua aberta aqui
+  link.hidden = !aviso.leitor;
+  onde.replaceChildren(el('h2', '', aviso.titulo), el('p', 'apoio', aviso.texto), link);
+}
+
 // "É o mesmo carro da leitura 003": aparece quando a central disse a mesma coisa há pouco. Ligado, traz o que já foi respondido.
 function pintarMesmoCarro() {
+  pintarCambio(atual); // a queixa também vem junto
   const outra = atual.mesmoCarro ? casos.achar(atual.mesmoCarro) : casos.anteriorIgual(atual);
   $('mesmo').hidden = !outra;
   $('apelido').value = atual.apelido;
@@ -418,9 +432,18 @@ $('bt-mandar').onclick = async () => {
     gas.hidden = v !== 'GNV';
     mudar('combustivel')(v);
   };
+  const cambio = el('div', 'bloco');
+  cambio.setAttribute('role', 'status');
+  pintarCambio(caso, cambio);
+  const mudarQueixas = (v) => {
+    mudar('queixas')(v);
+    pintarCambio(caso, cambio);
+    pintarCambio(caso);
+  };
   abrirEnvio(`Mandar a leitura ${numero(caso.n)}`, () => textoDaLeitura(caso.leitura, caso, { log: caso.log, aparelho: ap, simulado: Boolean(demo) }), {
     perguntas: [
-      pergunta('Por que o carro veio?', QUEIXAS, () => caso.queixas, mudar('queixas'), { varias: true, apoio: 'pode marcar mais de um' }),
+      pergunta('Por que o carro veio?', QUEIXAS, () => caso.queixas, mudarQueixas, { varias: true, apoio: 'pode marcar mais de um' }),
+      cambio,
       pergunta('Combustível na hora da leitura', COMBUSTIVEIS, () => caso.combustivel, mudarCombustivel),
       gas,
       pergunta('Ano do carro', ANOS, () => caso.ano, mudar('ano'), { apoio: anoLido && `a central diz ${anoLido}; toque em outro se estiver errado` }),
