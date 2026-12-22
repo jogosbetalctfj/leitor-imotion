@@ -1,0 +1,411 @@
+// Tela da oficina: Ler → ver o que o carro respondeu → conferir e mandar no WhatsApp.
+import { ELM } from '../src/elm.js';
+import { temSerial } from '../src/transporte.js';
+import { Casos, textoDaContagem } from './casos.js';
+import { CARROS, CarroOficina } from './demo-oficina.js';
+import { nomeDaFalha } from './falhas.js';
+import { PASSOS, lerMotor, veredito } from './leitura-oficina.js';
+import { TransporteLembrado, motivoDaAbertura } from './ligacao.js';
+import { ANOS, COMBUSTIVEIS, QUEIXAS, ausentes, dataHora, emFrase, foraDoAlcance, numero, outroModulo, textoDaFalha, textoDaLeitura, valor } from './texto.js';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const demo = CARROS[params.get('demo')] ?? null;
+const automatico = Boolean(demo) && params.has('auto');
+// No carro simulado, a memória é só desta visita: dado inventado não entra na contagem do teste.
+const casos = new Casos(demo ? memoriaPassageira() : localStorage);
+
+let ocupado = false;
+let telaAcesa = Promise.resolve(null);
+let atual = null; // leitura na tela
+let falhaAtual = null; // última tentativa que não leu
+let envio = null; // { texto(), aoMandar }
+let mostrarTodas = false;
+
+function memoriaPassageira() {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
+}
+
+function el(tag, classe, texto) {
+  const e = document.createElement(tag);
+  if (classe) e.className = classe;
+  if (texto !== undefined) e.textContent = texto;
+  return e;
+}
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const junto = (s) => valor(s).replace(' ', '\u00a0'); // número e unidade na mesma linha
+
+// ---------- telas ----------
+function mostrar(tela) {
+  const antes = document.body.dataset.tela;
+  for (const t of ['inicio', 'lendo', 'falhou', 'resultado']) $(`tela-${t}`).hidden = t !== tela;
+  document.body.dataset.tela = tela;
+  // o "voltar" do celular volta ao início em vez de sair da página
+  if (tela !== 'inicio' && antes === 'inicio') history.pushState({ dentro: true }, '');
+  if (tela === 'inicio') montarInicio();
+  scrollTo(0, 0);
+}
+addEventListener('popstate', () => {
+  if (ocupado) history.pushState({ dentro: true }, ''); // no meio da leitura, fica
+  else mostrar('inicio');
+});
+
+const voltarAoInicio = () => (history.state?.dentro ? history.back() : mostrar('inicio'));
+
+function recado(texto = '') {
+  $('recado').textContent = texto;
+  $('recado').hidden = !texto;
+}
+
+// Um pedido por vez, na ordem. Sem suporte ou sem permissão, segue sem.
+function manterTelaAcesa(sim) {
+  telaAcesa = telaAcesa.then(async (trava) => {
+    await trava?.release();
+    return sim ? navigator.wakeLock?.request('screen') : null;
+  }).catch(() => null);
+}
+
+// ---------- ler: abre o adaptador, lê e solta, para outro app poder usar ----------
+async function ler(op = {}) {
+  if (ocupado) return;
+  recado();
+  if (!demo && !temSerial()) return naoLeu({ etapa: 'sem-navegador' });
+  ocupado = true;
+  manterTelaAcesa(true);
+  avancar(0);
+  mostrar('lendo');
+  const t = demo ? new CarroOficina(demo, { atraso: automatico ? 0 : 60 }) : new TransporteLembrado();
+  const elm = new ELM(t);
+  let semAdaptador = null;
+  try {
+    await t.abrir(op);
+    const r = await lerMotor(elm, { aoPasso: ({ i }) => avancar(i) });
+    if (r.ok) abrirLeitura(casos.novaLeitura(r, elm.log));
+    else naoLeu(r, elm.log);
+  } catch (e) {
+    const etapa = elm.log.length ? 'caiu' : motivoDaAbertura(e);
+    if (etapa === 'cancelou' || etapa === 'toque') semAdaptador = etapa;
+    else naoLeu({ etapa, motivo: e.message }, elm.log);
+  } finally {
+    clearTimeout(elm.pendente?.timer);
+    await t.fechar();
+    manterTelaAcesa(false);
+    ocupado = false;
+  }
+  if (semAdaptador) semEscolha(semAdaptador);
+}
+
+function avancar(i) {
+  $('anel').style.setProperty('--feito', String((i / PASSOS.length) * 100));
+  $('anel').setAttribute('aria-valuenow', String(i));
+  $('anel-numero').textContent = String(i + 1);
+  $('passo').textContent = PASSOS[i];
+  $('passo-apoio').textContent = i === 1 ? 'Em carro mais antigo, leva até 20 segundos.' : 'Não desligue a ignição.';
+}
+
+function semEscolha(etapa) {
+  if (etapa === 'cancelou') $('primeira-vez').open = true;
+  recado(etapa === 'cancelou' ? 'Nenhum adaptador escolhido. Se ele não apareceu na lista, siga os passos abaixo.' : 'Toque em Ler de novo para escolher o adaptador.');
+  voltarAoInicio();
+}
+
+// ---------- não leu ----------
+const DICAS = {
+  'sem-navegador': ['Este navegador não fala com o adaptador', 'A leitura precisa do Chrome no Android.', [
+    'Abra esta página no Chrome de um celular Android, versão 137 ou mais nova.',
+    'No iPhone a leitura não funciona.',
+    'Para conhecer a página sem carro, toque em "Ver com um carro simulado", no rodapé.',
+  ]],
+  'nao-pareou': ['O celular não abriu o adaptador', 'A ligação por Bluetooth não aconteceu.', [
+    'Veja se o adaptador está na tomada do carro, com a luz dele acesa.',
+    'Feche outros apps de leitura. Só um usa o adaptador por vez.',
+    'Desligue e ligue o Bluetooth do celular.',
+    'Se ainda não pareou: Configurações › Bluetooth › OBDII, senha 1234 ou 0000.',
+  ]],
+  'adaptador-mudo': ['O adaptador não respondeu', 'O celular abriu a ligação, mas o adaptador ficou calado.', [
+    'Tire o adaptador da tomada, espere 5 segundos e ponha de novo.',
+    'Feche outros apps de leitura.',
+    'Se há mais de um adaptador pareado, escolha o outro.',
+  ]],
+  'carro-mudo': ['O carro não respondeu', 'O adaptador respondeu, o carro não.', [
+    'Veja se a ignição está ligada, com o painel aceso.',
+    'Empurre o adaptador até o fim na tomada.',
+    'Leia outro carro. Se ele responder, o adaptador está bom.',
+    'Carro até 2008 pode não ter o padrão que este leitor usa. Isso não é defeito do carro.',
+  ]],
+  caiu: ['A ligação caiu no meio da leitura', 'O que chegou até ali não vale. Leia de novo.', [
+    'Fique perto do carro com o celular.',
+    'Veja se o adaptador não está folgado na tomada.',
+  ]],
+};
+
+function naoLeu({ etapa, motivo = null }, log = []) {
+  const [titulo, resumo, dicas] = DICAS[etapa];
+  const semNavegador = etapa === 'sem-navegador';
+  $('falhou-titulo').textContent = titulo;
+  $('falhou-resumo').textContent = resumo;
+  $('falhou-dicas').replaceChildren(...dicas.map((d) => el('li', '', d)));
+  for (const id of ['bt-de-novo', 'falhou-acoes', 'falhou-ano']) $(id).hidden = semNavegador;
+  if (!semNavegador) {
+    const registro = casos.tentativa(etapa);
+    falhaAtual = { etapa, motivo, log, registro };
+    $('falhou-ano').replaceChildren(pergunta('De que ano é o carro?', ANOS, () => registro.ano, (ano) => {
+      registro.ano = ano;
+      casos.gravar();
+    }));
+  }
+  mostrar('falhou');
+}
+
+// ---------- perguntas em toques ----------
+function pergunta(titulo, opcoes, obter, mudar, { apoio, varias } = {}) {
+  const g = el('fieldset', 'pergunta');
+  const lg = el('legend', '', titulo);
+  if (apoio) lg.append(' ', el('small', '', apoio));
+  const fila = el('div', 'opcoes');
+  const marcada = (o) => (varias ? obter().includes(o) : obter() === o);
+  const pintar = () => [...fila.children].forEach((b) => b.setAttribute('aria-pressed', String(marcada(b.textContent))));
+  for (const o of opcoes) {
+    const b = el('button', 'opcao', o);
+    b.type = 'button';
+    b.onclick = () => {
+      if (varias) mudar(marcada(o) ? obter().filter((x) => x !== o) : [...obter(), o]);
+      else mudar(marcada(o) ? null : o);
+      pintar();
+    };
+    fila.append(b);
+  }
+  pintar();
+  g.append(lg, fila);
+  return g;
+}
+
+// ---------- resultado ----------
+function par(s) {
+  const d = el('div');
+  d.append(el('dt', '', s.nome), el('dd', '', valor(s)));
+  return d;
+}
+const parDeTexto = (nome, texto) => {
+  const d = el('div');
+  d.append(el('dt', '', nome), el('dd', '', texto));
+  return d;
+};
+
+function tituloDoVeredito(r) {
+  return {
+    falha: plural(r.falhas.length, 'falha guardada', 'falhas guardadas'),
+    pendente: plural(r.falhas.length, 'falha ainda não confirmada', 'falhas ainda não confirmadas'),
+    incompleta: 'Leitura incompleta',
+    limpa: 'Nenhuma falha guardada no motor',
+  }[veredito(r)];
+}
+
+// O que muda o sentido do resultado e o mecânico precisa saber antes de confiar nele.
+function notaDoVeredito(r) {
+  if (r.listas.confirmada !== 'lida') {
+    return r.contagem
+      ? `O carro diz ter ${plural(r.contagem, 'falha confirmada', 'falhas confirmadas')}, mas a lista não chegou inteira. Leia de novo.`
+      : 'A lista de falhas não chegou. Leia de novo.';
+  }
+  const km = r.sensores.find((s) => s.pid === 0x31);
+  if (km?.valor < 100) return `A memória de falhas foi apagada há só ${junto(km)}. Uma falha antiga ainda pode voltar.`;
+  const faltam = r.testes?.filter((t) => !t.completo).length;
+  if (!r.falhas.length && faltam) return `${plural(faltam, 'teste interno do carro ainda não rodou', 'testes internos do carro ainda não rodaram')}: uma falha ainda pode aparecer.`;
+  if (r.luz === false && r.motorLigado === false) return 'Com o motor parado, a luz acende no painel só como teste.';
+  return '';
+}
+
+const NA_FRENTE = [0x0c, 0x05, 0x0b, 0x10, 0x11, 0x06, 0x07, 0x42]; // o que se olha primeiro; o resto fica na dobra
+
+function abrirLeitura(caso) {
+  atual = caso;
+  const r = caso.leitura;
+  const motor = r.motorLigado === null ? '' : ` · motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
+  $('veredito').className = `veredito ${veredito(r)}`;
+  $('leitura-numero').textContent = `Leitura ${numero(caso.n)} · ${dataHora(r.quando)}`;
+  $('veredito-titulo').textContent = tituloDoVeredito(r);
+  $('veredito-apoio').textContent = `Luz da injeção ${r.luz === null ? 'não informada pelo carro' : r.luz ? 'acesa' : 'apagada'}${motor}`;
+  $('veredito-nota').textContent = casos.guardou ? notaDoVeredito(r) : 'O celular não guardou esta leitura. Mande agora, antes de sair desta tela.';
+  $('anotar-numero').textContent = numero(caso.n);
+  $('apelido').value = caso.apelido;
+
+  $('falhas').replaceChildren(...r.falhas.map((f) => {
+    const d = el('article', 'falha-item');
+    const l = el('div', 'linha');
+    const tom = f.tipos.some((t) => t !== 'pendente') ? 'falha' : 'pendente';
+    l.append(el('span', 'codigo', f.codigo), el('span', `tipo tom-${tom}`, emFrase(f.tipos)));
+    const { texto } = nomeDaFalha(f.codigo);
+    d.append(l, el('p', 'texto', texto[0].toUpperCase() + texto.slice(1)));
+    const m = outroModulo(r, f);
+    if (m) d.append(el('p', 'modulo', `Veio de outro módulo do carro (${m}), não do motor.`));
+    return d;
+  }));
+  $('proximo').textContent = r.falhas.length
+    ? 'O código mostra onde dói, não qual peça trocar. Mande a leitura: o que testar primeiro volta pelo WhatsApp.'
+    : veredito(r) === 'limpa' ? 'O carro tem sintoma mesmo sem código? Mande a leitura também.' : '';
+
+  $('bloco-retrato').hidden = !r.retrato.valores.length;
+  $('retrato-titulo').textContent = `Quando a ${r.retrato.codigo} apareceu`;
+  $('retrato').replaceChildren(...r.retrato.valores.map(par));
+
+  $('bloco-agora').hidden = !r.sensores.length;
+  $('agora-titulo').textContent = r.motorLigado === null ? 'Agora' : `Agora, com o motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
+  $('agora').replaceChildren(...r.sensores.filter((s) => NA_FRENTE.includes(s.pid)).map(par));
+  $('dobra-sensores').open = false;
+  $('todos-sensores').replaceChildren(
+    ...[...r.sensores, ...r.sondas].map(par),
+    ...[['malha', r.malha], ['combustível, segundo o carro', r.combustivel], ['norma do carro', r.norma], ['ligação', r.rede.nome]].filter(([, v]) => v).map(([n, v]) => parDeTexto(n, v)),
+  );
+
+  const testes = r.testes ?? [];
+  const km = r.sensores.find((s) => s.pid === 0x31);
+  $('bloco-testes').hidden = !testes.length;
+  $('testes-titulo').textContent = `Testes internos do carro: ${testes.filter((t) => t.completo).length} de ${testes.length} completos`;
+  $('testes-apoio').textContent = km
+    ? `A memória de falhas foi apagada há ${junto(km)}, por aparelho ou bateria desligada. Os testes rodam de novo com o uso.`
+    : 'Eles voltam a rodar com o uso depois que a memória de falhas é apagada.';
+  $('testes').replaceChildren(...testes.map((t) => el('li', t.completo ? '' : 'falta', t.completo ? t.nome : `${t.nome}: ainda não rodou`)));
+
+  $('ausentes').replaceChildren(...[`${emFrase(foraDoAlcance(r))} (este leitor só lê o motor)`, ...ausentes(r)].map((t) => el('li', '', t)));
+  $('apagou').hidden = veredito(r) === 'limpa';
+  $('apagou').replaceChildren(pergunta('Precisou apagar a falha com outro aparelho?', ['Sim'], () => (atual.apagou ? 'Sim' : null), (v) => casos.mudar(atual.n, { apagou: Boolean(v) })));
+  $('bt-mandar').textContent = caso.enviada ? 'Mandar de novo' : 'Mandar no WhatsApp';
+  mostrar('resultado');
+}
+
+// ---------- início ----------
+function montarInicio() {
+  const { leituras, tentativas } = casos.d;
+  const lista = mostrarTodas ? leituras : leituras.slice(0, 4);
+  $('guardadas').hidden = !leituras.length;
+  $('leituras').replaceChildren(...lista.map((c) => {
+    const v = veredito(c.leitura);
+    const b = el('button');
+    b.type = 'button';
+    const resumo = { falha: plural(c.leitura.falhas.length, 'falha', 'falhas'), pendente: 'não confirmada', limpa: 'sem falha', incompleta: 'incompleta' }[v];
+    b.append(el('span', 'n', numero(c.n)), el('span', 'quem', c.apelido || 'Sem apelido'), el('span', 'quando', `${dataHora(c.quando)}${c.enviada ? ' · mandada' : ''}`), el('span', `marca tom-${v}`, resumo));
+    b.onclick = () => abrirLeitura(c);
+    const li = el('li');
+    li.append(b);
+    return li;
+  }));
+  $('bt-mais').hidden = mostrarTodas || leituras.length <= 4;
+  $('dobra-contagem').hidden = !tentativas.length;
+  $('contagem').textContent = tentativas.length ? contagemEmTexto() : '';
+}
+const contagemEmTexto = () => textoDaContagem(casos.contagem(), { dia: (iso) => dataHora(iso).slice(0, 10), simulado: Boolean(demo) });
+
+// ---------- mandar ----------
+async function aparelho() {
+  try {
+    const d = await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion', 'fullVersionList']);
+    const chrome = d.fullVersionList.find((x) => x.brand === 'Google Chrome') ?? d.fullVersionList.find((x) => x.brand === 'Chromium');
+    return [d.model, `${d.platform} ${d.platformVersion}`, chrome && `${chrome.brand} ${chrome.version}`].filter(Boolean).join(' · ');
+  } catch {
+    return null;
+  }
+}
+
+function abrirEnvio(titulo, texto, { perguntas = [], aoMandar } = {}) {
+  envio = { texto, aoMandar };
+  $('envio-titulo').textContent = titulo;
+  $('envio-perguntas').replaceChildren(...perguntas);
+  $('envio-perguntas').hidden = $('envio-depois').hidden = !perguntas.length;
+  $('bt-enviar').hidden = !navigator.share;
+  $('bt-copiar').textContent = 'Copiar';
+  $('envio-texto').textContent = texto();
+  $('envio-dobra').open = !perguntas.length;
+  $('envio').showModal();
+  $('envio').scrollTop = 0;
+}
+const refazerTexto = () => ($('envio-texto').textContent = envio.texto());
+
+$('bt-mandar').onclick = async () => {
+  const caso = atual;
+  const ap = await aparelho();
+  const mudar = (campo) => (v) => {
+    casos.mudar(caso.n, { [campo]: v });
+    refazerTexto();
+  };
+  abrirEnvio(`Mandar a leitura ${numero(caso.n)}`, () => textoDaLeitura(caso.leitura, caso, { log: caso.log, aparelho: ap, simulado: Boolean(demo) }), {
+    perguntas: [
+      pergunta('Por que o carro veio?', QUEIXAS, () => caso.queixas, mudar('queixas'), { varias: true, apoio: 'pode marcar mais de um' }),
+      pergunta('Combustível no tanque agora', COMBUSTIVEIS, () => caso.combustivel, mudar('combustivel')),
+      pergunta('Ano do carro', ANOS, () => caso.ano, mudar('ano')),
+    ],
+    aoMandar: () => {
+      casos.mudar(caso.n, { enviada: true });
+      $('bt-mandar').textContent = 'Mandar de novo';
+    },
+  });
+};
+$('bt-mandar-falha').onclick = async () => {
+  const { registro, ...f } = falhaAtual;
+  const ap = await aparelho();
+  abrirEnvio('Mandar o que aconteceu', () => textoDaFalha({ ...f, quando: registro.quando, ano: registro.ano, aparelho: ap, simulado: Boolean(demo) }));
+};
+$('bt-contagem').onclick = () => abrirEnvio('Mandar a contagem', contagemEmTexto);
+
+$('bt-enviar').onclick = async () => {
+  try {
+    await navigator.share({ text: envio.texto() });
+    envio.aoMandar?.();
+    $('envio').close();
+  } catch (e) {
+    if (e.name !== 'AbortError') $('bt-enviar').hidden = true; // sem o compartilhar do celular, fica o Copiar
+  }
+};
+$('bt-copiar').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(envio.texto());
+    $('bt-copiar').textContent = 'Copiado';
+    envio.aoMandar?.();
+  } catch {
+    $('envio-dobra').open = true;
+    getSelection().selectAllChildren($('envio-texto'));
+    $('bt-copiar').textContent = 'Selecionado: copie';
+  }
+};
+
+// ---------- botões ----------
+$('bt-ler').onclick = () => ler();
+$('bt-de-novo').onclick = () => ler();
+$('bt-outra').onclick = () => ler();
+$('bt-trocar').onclick = () => ler({ escolher: true });
+$('bt-falhou-trocar').onclick = () => ler({ escolher: true });
+$('bt-todos').onclick = () => ler({ mostrarTodos: true });
+$('bt-inicio').onclick = voltarAoInicio;
+$('bt-mais').onclick = () => {
+  mostrarTodas = true;
+  montarInicio();
+};
+$('apelido').oninput = (e) => casos.mudar(atual.n, { apelido: e.target.value.trim() });
+
+// Apagar pede dois toques em até 4 segundos.
+let certeza = 0;
+function desarmar() {
+  clearTimeout(certeza);
+  certeza = 0;
+  $('bt-apagar').textContent = 'Apagar tudo deste celular';
+}
+$('bt-apagar').onclick = () => {
+  if (!certeza) {
+    $('bt-apagar').textContent = 'Toque de novo para apagar';
+    certeza = setTimeout(desarmar, 4000);
+    return;
+  }
+  desarmar();
+  casos.apagarTudo();
+  montarInicio();
+  recado('Leituras e contagem apagadas deste celular.');
+  scrollTo(0, 0);
+};
+
+navigator.storage?.persist?.().catch(() => {}); // pede ao Android para não limpar as leituras sozinho
+$('faixa-demo').hidden = !demo;
+if (demo) Object.assign($('link-demo'), { textContent: 'Sair do carro simulado', href: location.pathname });
+else $('primeira-vez').open = !casos.d.tentativas.length;
+montarInicio();
+if (automatico) ler();

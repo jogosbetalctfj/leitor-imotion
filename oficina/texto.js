@@ -1,0 +1,128 @@
+// Texto da leitura para o WhatsApp. Só fatos: o que o carro respondeu, o que a oficina informou e o que ficou AUSENTE.
+// Não leva chassi, placa, nome nem o apelido do carro (o apelido fica no celular da oficina).
+import { nomeDaFalha } from './falhas.js';
+import { VERSAO } from './leitura-oficina.js';
+
+export const COMBUSTIVEIS = ['Gasolina', 'Etanol', 'Misturado', 'GNV', 'Diesel', 'Não sei'];
+export const QUEIXAS = ['Luz acesa', 'Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', 'Revisão', 'Outra coisa'];
+export const ANOS = ['Até 2008', '2009 ou 2010', '2011 em diante', 'Não sei'];
+
+export const numero = (n) => String(n).padStart(3, '0');
+
+export function valor({ valor: v, un, casas = 0, sinal }) {
+  const n = v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+  const junto = un === '%' || un?.startsWith('°');
+  return `${sinal && v > 0 ? '+' : ''}${n}${un ? `${junto ? '' : ' '}${un}` : ''}`;
+}
+
+export function dataHora(iso, fuso) {
+  const op = { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: fuso };
+  return new Intl.DateTimeFormat('pt-BR', op).format(new Date(iso)).replace(',', '');
+}
+
+// ['confirmada', 'pendente', 'permanente'] → "confirmada, pendente e permanente"
+export const emFrase = (lista) => (lista.length > 1 ? `${lista.slice(0, -1).join(', ')} e ${lista.at(-1)}` : lista.join(''));
+
+// O módulo do câmbio às vezes responde ao OBD padrão, mas só com o básico (7E9 no CAN, 18 na linha K).
+const CAMBIO = /^(7E9|18|18DAF118)$/;
+export const foraDoAlcance = (r) => [r.modulos.some((id) => CAMBIO.test(id)) ? 'detalhes do câmbio' : 'câmbio', 'ABS', 'airbag', 'painel'];
+
+const MOTIVO = {
+  'não suportado': 'o carro disse que não oferece essa lista',
+  'sem resposta': 'o carro não respondeu a esse pedido',
+  cortada: 'a resposta veio incompleta, leia de novo',
+};
+
+// O que ficou sem resposta, em frases. Vai para a tela e para o texto.
+export function ausentes(r) {
+  const lista = Object.entries(r.listas)
+    .filter(([, estado]) => estado !== 'lida')
+    .map(([tipo, estado]) => `falhas ${tipo}s (${MOTIVO[estado]})`);
+  if (r.luz === null) lista.push('luz da injeção (o carro não respondeu)');
+  if (r.falhas.length && r.retrato.estado !== 'lida') lista.push('retrato do momento da falha (o carro não respondeu)');
+  if (!r.sensores.length) lista.push('sensores (o carro não respondeu)');
+  return lista;
+}
+
+export const outroModulo = (r, f) => (f.modulo !== r.motor ? f.modulo : null);
+
+// Cada pedido e a resposta em uma linha: "0101: 7E8 06 41 01 81 07 65 01".
+export function linhasDoLog(log) {
+  const linhas = [];
+  for (const { dir, texto } of log) {
+    const t = texto.replace(/\s*\n\s*/g, ' | ');
+    if (dir === '>') linhas.push(`${t}:`);
+    else if (linhas.length) linhas[linhas.length - 1] += ` ${t}`;
+  }
+  return linhas;
+}
+
+const emLinha = (sensores) => sensores.map((s) => `${s.nome} ${valor(s)}`).join(' · ');
+export const SIMULADO = '*CARRO SIMULADO, dados inventados*';
+const bruto = (log) => (log.length ? ['', '*Dados brutos, para conferência:*', ...linhasDoLog(log)] : []);
+
+// caso: { n, ano, combustivel, queixas, apagou }; aparelho: "SM-A546E · Android 16 · Google Chrome 147" (opcional)
+export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simulado = false } = {}) {
+  const t = [...(simulado ? [SIMULADO] : []), `*Leitura ${numero(caso.n)}* · ${dataHora(r.quando, fuso)}`];
+  const motor = r.motorLigado === null ? '' : ` · motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
+  t.push(`*Luz da injeção:* ${r.luz === null ? 'AUSENTE' : r.luz ? 'acesa' : 'apagada'}${motor}`, '');
+
+  if (r.falhas.length) {
+    t.push(`*Falhas (${r.falhas.length}):*`);
+    for (const f of r.falhas) {
+      const m = outroModulo(r, f);
+      t.push(`• ${f.codigo} (${emFrase(f.tipos)}${m ? `, módulo ${m}` : ''}): ${nomeDaFalha(f.codigo).texto}`);
+    }
+  } else t.push(`*Falhas:* ${r.listas.confirmada === 'lida' ? 'nenhuma guardada no motor' : 'AUSENTE'}`);
+
+  if (r.retrato.codigo) t.push('', `*Retrato do momento da ${r.retrato.codigo}:*`, emLinha(r.retrato.valores) || 'AUSENTE');
+  if (r.sensores.length) t.push('', '*Agora:*', emLinha([...r.sensores, ...r.sondas]), ...(r.malha ? [`malha ${r.malha}`] : []));
+  if (r.testes?.length) {
+    const faltam = r.testes.filter((x) => !x.completo).map((x) => x.nome);
+    t.push('', `*Testes internos do carro:* ${r.testes.length - faltam.length} de ${r.testes.length} completos${faltam.length ? `. Faltam: ${faltam.join(', ')}` : ''}`);
+  }
+
+  const informado = [
+    caso.queixas?.length && `queixa: ${caso.queixas.join(', ').toLowerCase()}`,
+    caso.combustivel && `combustível no tanque: ${caso.combustivel.toLowerCase()}`,
+    caso.ano && `ano: ${caso.ano.toLowerCase()}`,
+    caso.apagou && 'precisou apagar a falha com outro aparelho',
+  ].filter(Boolean);
+  if (informado.length) t.push('', `*A oficina informou:* ${informado.join(' · ')}`);
+
+  const aus = ausentes(r);
+  t.push('', ...(aus.length ? [`*AUSENTE:* ${aus.join('; ')}`] : []));
+  t.push(`*Não foi lido:* ${foraDoAlcance(r).join(', ')}`, 'Só leitura, nada foi apagado. Sem chassi e sem placa.', '');
+
+  const tecnico = [
+    r.rede?.nome,
+    r.norma && `norma ${r.norma}`,
+    r.combustivel && `combustível pelo módulo: ${r.combustivel}`,
+    `adaptador ${r.adaptador?.versao ?? 'AUSENTE'}`,
+    r.adaptador?.tensao != null && `${valor({ valor: r.adaptador.tensao, un: 'V', casas: 1 })} na tomada`,
+    `${r.segundos} s`,
+    `página ${VERSAO}`,
+    aparelho,
+  ];
+  t.push(`Técnico: ${tecnico.filter(Boolean).join(' · ')}`, ...bruto(log));
+  return t.join('\n');
+}
+
+const NAO_LEU = {
+  'nao-pareou': 'o celular não abriu o adaptador',
+  'adaptador-mudo': 'o adaptador não respondeu',
+  'carro-mudo': 'o carro não respondeu',
+  caiu: 'a ligação caiu no meio da leitura',
+};
+
+// Quando não leu: o que aconteceu, para quem dá suporte. Sem dado do carro nem do dono.
+export function textoDaFalha({ etapa, motivo, quando, ano, log = [], aparelho = null, fuso, simulado = false }) {
+  return [
+    ...(simulado ? [SIMULADO] : []),
+    `*Não leu* · ${dataHora(quando, fuso)}`,
+    `*O que aconteceu:* ${NAO_LEU[etapa]}`,
+    ...(ano ? [`*Ano do carro:* ${ano.toLowerCase()}`] : []),
+    `Técnico: ${[motivo && `aviso "${motivo}"`, `página ${VERSAO}`, aparelho].filter(Boolean).join(' · ')}`,
+    ...bruto(log),
+  ].join('\n');
+}
