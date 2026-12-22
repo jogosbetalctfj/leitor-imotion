@@ -1,5 +1,5 @@
 // Leitor da oficina: a leitura do motor. O que estes testes protegem:
-// só leitura e sem chassi; "não veio" nunca vira "não tem falha"; carro antigo de linha K também é lido.
+// só leitura; "não veio" nunca vira "não tem falha"; carro antigo de linha K também é lido. O chassi está em oficina-chassi.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ELM, TempoEsgotado } from '../src/elm.js';
@@ -20,11 +20,11 @@ const carro = (motor) => ({ proto: '6', tensao: 12.5, modulos: [{ ...CARROS.limp
 
 const QUE_LEEM = ['falhando', 'limpo', 'apagado', 'antigo', 'cambio', 'muitas', 'cortado'];
 
-test('nunca pede o chassi, nunca apaga, e todo pedido passa pela trava', async () => {
+test('nunca apaga, e todo pedido passa pela trava', async () => {
   for (const nome of QUE_LEEM) {
     const { elm } = await ler(CARROS[nome]);
     for (const cmd of enviados(elm)) {
-      assert.match(cmd, /^(AT|01|02|03$|07$|0A$)/, `${nome}: ${cmd}`); // sem 09 (chassi) e sem 04 (apagar)
+      assert.match(cmd, /^(AT|01|02|03$|07$|0A$|0902$|0904$)/, `${nome}: ${cmd}`); // sem 04 (apagar)
       assert.doesNotThrow(() => exigirSomenteLeitura(cmd, 'obd'), `${nome}: ${cmd}`);
     }
     assert.ok(!elm.log.some((e) => e.dir === 'x'), `${nome}: nada foi barrado`);
@@ -120,7 +120,7 @@ test('carro mudo e adaptador mudo são coisas diferentes', async () => {
 // Um adaptador que perde as respostas de certos pedidos (contados a partir de 1).
 function comPerdas(elm, perde) {
   let n = 0;
-  return { enviar: async (cmd, op) => { if (perde(++n)) throw new TempoEsgotado(cmd, 1); return elm.enviar(cmd, op); } };
+  return { log: elm.log, enviar: async (cmd, op) => { if (perde(++n)) throw new TempoEsgotado(cmd, 1); return elm.enviar(cmd, op); } };
 }
 test('um silêncio isolado vira AUSENTE; dois seguidos derrubam a leitura', async () => {
   const novo = () => new ELM(new CarroOficina(CARROS.falhando, { atraso: 0 }));
@@ -134,7 +134,6 @@ test('um silêncio isolado vira AUSENTE; dois seguidos derrubam a leitura', asyn
 test('ligação perdida no meio: o erro sobe para a tela, sem resultado pela metade', async () => {
   const elm = new ELM(new CarroOficina(CARROS.caiu, { atraso: 0 }));
   await assert.rejects(lerMotor(elm), /device has been lost/);
-  clearTimeout(elm.pendente?.timer);
 });
 
 test('contas dos sensores (SAE J1979)', () => {

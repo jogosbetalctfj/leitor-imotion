@@ -11,6 +11,7 @@ const ajuste = (v) => [Math.round((v * 128) / 100) + 128];
 const volts = (v) => n16(Math.round(v * 1000));
 
 // status: bytes B, C e D do 0101 (testes internos). A luz e a contagem saem do resto.
+// chassi: inventado (TESTE no meio), só para a marca e o ano-modelo saírem dele. central: o número da peça, também inventado.
 const MOTOR_QUENTE = {
   0x03: [0x02, 0x00], 0x04: pct(35), 0x05: graus(92), 0x06: ajuste(1.6), 0x07: ajuste(-0.8), 0x0b: [42], 0x0c: rpm(850), 0x0d: [0], 0x0e: [148],
   0x0f: graus(38), 0x11: pct(14), 0x13: [0x03], 0x14: [0x5a, 0x80], 0x15: [0x82, 0xff], 0x1c: [29], 0x1f: n16(420), 0x21: n16(0), 0x30: [58], 0x31: n16(1240),
@@ -22,7 +23,7 @@ export const CARROS = {
   falhando: {
     proto: '6', tensao: 14.0,
     modulos: [{
-      id: '7E8', luz: true, confirmadas: ['P0303'], pendentes: ['P0171'], permanentes: 'recusa', status: [0x07, 0x65, 0x01],
+      id: '7E8', chassi: '9BGTESTEXDX123456', central: 'SIMULADA-01 0303', luz: true, confirmadas: ['P0303'], pendentes: ['P0171'], permanentes: 'recusa', status: [0x07, 0x65, 0x01],
       retrato: { codigo: 'P0303', pids: { 0x04: pct(34), 0x05: graus(92), 0x06: ajuste(3.1), 0x07: ajuste(14.8), 0x0b: [45], 0x0c: rpm(850), 0x0d: [0] } },
       pids: { ...MOTOR_QUENTE, 0x06: ajuste(9.4), 0x07: ajuste(14.8), 0x14: [0x18, 0x8c], 0x21: n16(37) },
     }],
@@ -46,7 +47,7 @@ export const CARROS = {
   antigo: {
     proto: '3', tensao: 13.8,
     modulos: [{
-      id: 0x10, luz: true, confirmadas: ['P0130', 'P0443'], pendentes: null, permanentes: null, status: [0x07, 0x21, 0x20],
+      id: 0x10, chassi: '9BDTESTEX8X123456', central: 'SIMULADA-02', luz: true, confirmadas: ['P0130', 'P0443'], pendentes: null, permanentes: null, status: [0x07, 0x21, 0x20],
       retrato: { codigo: 'P0130', pids: { 0x04: pct(28), 0x05: graus(88), 0x0c: rpm(2150), 0x0d: [62] } },
       pids: { 0x03: [0x08, 0x00], 0x04: pct(31), 0x05: graus(90), 0x06: ajuste(0), 0x07: ajuste(5.5), 0x0b: [38], 0x0c: rpm(910), 0x0d: [0], 0x0f: graus(35), 0x11: pct(12), 0x13: [0x01], 0x14: [0x5a, 0x80], 0x1c: [28] },
     }],
@@ -55,22 +56,22 @@ export const CARROS = {
   cambio: {
     proto: '6', tensao: 12.5,
     modulos: [
-      { id: '7E8', luz: true, confirmadas: ['P0700'], pendentes: [], permanentes: [], status: [0x07, 0x65, 0x00], retrato: null, pids: { ...MOTOR_QUENTE, 0x0c: rpm(0) } },
+      { id: '7E8', chassi: '9BWTESTEXFX123456', central: 'SIMULADA-03 0700', luz: true, confirmadas: ['P0700'], pendentes: [], permanentes: [], status: [0x07, 0x65, 0x00], retrato: null, pids: { ...MOTOR_QUENTE, 0x0c: rpm(0) } },
       { id: '7E9', luz: true, confirmadas: ['P0715', 'P1742'], pendentes: [], permanentes: [], status: [0x04, 0x00, 0x00], retrato: null, pids: { 0x05: graus(60) } },
     ],
   },
   muitas: {
     proto: '6', tensao: 11.8,
     modulos: [{
-      id: '7E8', luz: true, confirmadas: ['P0300', 'P0301', 'P0304', 'P0171', 'P0562', 'P2135', 'P1545'], pendentes: ['P0420', 'P0301'], permanentes: ['P0300'],
+      id: '7E8', chassi: 'ZZZTESTEXHX123456', luz: true, confirmadas: ['P0300', 'P0301', 'P0304', 'P0171', 'P0562', 'P2135', 'P1545'], pendentes: ['P0420', 'P0301'], permanentes: ['P0300'],
       status: [0x07, 0x65, 0x65], retrato: { codigo: 'P0300', pids: { 0x05: graus(71), 0x0c: rpm(1480), 0x0d: [34] } },
       pids: { ...MOTOR_QUENTE, 0x0c: rpm(0), 0x42: volts(11.6) },
     }],
   },
-  // a lista de falhas chega pela metade (adaptador clone): vira AUSENTE, não "3 falhas"
+  // a lista de falhas chega pela metade (adaptador clone): vira AUSENTE, não "3 falhas". O chassi e o número da central também.
   cortado: {
-    proto: '6', tensao: 12.4, corta: ['03'],
-    modulos: [{ id: '7E8', luz: true, confirmadas: ['P0100', 'P0101', 'P0102', 'P0103'], pendentes: [], permanentes: null, status: [0x07, 0x65, 0x00], retrato: null, pids: { ...MOTOR_QUENTE, 0x0c: rpm(0) } }],
+    proto: '6', tensao: 12.4, corta: ['03', '0902', '0904'],
+    modulos: [{ id: '7E8', chassi: '93YTESTEXBX123456', central: 'SIMULADA-04 0100', luz: true, confirmadas: ['P0100', 'P0101', 'P0102', 'P0103'], pendentes: [], permanentes: null, status: [0x07, 0x65, 0x00], retrato: null, pids: { ...MOTOR_QUENTE, 0x0c: rpm(0) } }],
   },
   mudo: { proto: null, tensao: 12.2, modulos: [] },
   adaptador: { adaptadorMudo: true, proto: null, modulos: [] },
@@ -161,6 +162,14 @@ export class CarroOficina extends TransporteDemo {
       if (!m.retrato) return [];
       if (pid === 0x00) return [[r, pid, quadro, ...mapaDePids({ ...m.retrato.pids, 0x02: [] }, 0)]];
       return m.retrato.pids[pid] ? [[r, pid, quadro, ...m.retrato.pids[pid]]] : [];
+    }
+    if (modo === 0x09) {
+      const texto = { 0x02: m.chassi, 0x04: m.central?.padEnd(16, '\0') }[pid];
+      if (!texto) return [];
+      const letras = [...texto].map((c) => c.charCodeAt(0));
+      if (can) return [[r, pid, 1, ...letras]];
+      while (letras.length % 4) letras.unshift(0); // linha K: pedaços numerados de 4 letras
+      return Array.from({ length: letras.length / 4 }, (_, i) => [r, pid, i + 1, ...letras.slice(4 * i, 4 * i + 4)]);
     }
     const lista = { 0x03: m.confirmadas, 0x07: m.pendentes, 0x0a: m.permanentes }[modo];
     if (lista === 'recusa') return [[0x7f, modo, 0x11]];

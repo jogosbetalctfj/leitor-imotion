@@ -123,6 +123,8 @@ button { font: inherit; }
 .proximo:empty { display: none; }
 
 .anotar b { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.carro { display: grid; gap: 2px; }
+#carro-nome { font-size: 1.15rem; font-weight: 700; }
 .anotar label { font-weight: 600; font-size: .95rem; }
 .anotar small { font-weight: 400; color: var(--suave); }
 input[type="text"] { width: 100%; min-height: 50px; padding: 8px 12px; border: 2px solid var(--linha); border-radius: 12px; font: inherit; color: inherit; background: var(--papel); }

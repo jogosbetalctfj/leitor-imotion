@@ -1,5 +1,5 @@
 // Leitura do motor para a oficina: OBD padrão, só leitura.
-// O chassi não é pedido ao carro: o modo 09 inteiro (chassi, calibração, nome do módulo) fica de fora.
+// No fim, a identificação: o número da central e, do chassi, só a marca e o ano-modelo. O chassi em si não fica (ver chassi.js).
 //
 // Cada lista de falhas sai com um estado, porque são coisas diferentes:
 //   'lida'           o carro respondeu (a lista vazia quer dizer "nenhuma falha")
@@ -8,7 +8,8 @@
 //   'cortada'        chegou só um pedaço: lista pela metade não é lista
 import { TempoEsgotado } from '../src/elm.js';
 import { ligarCarro } from '../src/leitura.js';
-import { codigoDTC, ehCAN, hex2, lerDTCs, lerStatus, mensagens } from '../src/protocolo.js';
+import { ascii, codigoDTC, ehCAN, hex2, lerDTCs, lerStatus, mensagens } from '../src/protocolo.js';
+import { descartarChassi, marcaEAno } from './chassi.js';
 
 export const VERSAO = 'ensaio 2';
 export const PASSOS = ['Falando com o adaptador', 'Chamando o carro', 'Lendo as falhas', 'Lendo o retrato da falha', 'Lendo os sensores'];
@@ -93,6 +94,21 @@ export function nomeDaSonda(i, quatroBancos = false) {
   return `sonda ${n}${onde ? ` (${onde})` : ''}${banco > 1 ? `, banco ${banco}` : ''}`;
 }
 
+// Letras do modo 09. No CAN a resposta vem inteira; na linha K, em pedaços numerados de 4 letras (5 no chassi, 4 em cada número da central).
+// Faltou pedaço: nada feito, porque número pela metade não é número.
+export function letrasDoModo9(msgs = [], pid, can) {
+  const partes = msgs.filter((m) => m[0] === 0x49 && m[1] === pid).sort((a, b) => a[2] - b[2]);
+  const inteira = can ? partes.every((m) => !m.incompleta) : partes.length % (pid === 0x02 ? 5 : 4) === 0 && partes.every((m, i) => m[2] === i + 1);
+  return inteira ? partes.flatMap((m) => m.slice(3)) : [];
+}
+
+// A central pode ter mais de um número. Cada um ocupa 16 letras, completadas com zeros.
+export function numeroDaCentral(letras) {
+  const numeros = [];
+  for (let i = 0; i < letras.length; i += 16) numeros.push(ascii(letras.slice(i, i + 16)));
+  return numeros.filter(Boolean).join(' + ') || null;
+}
+
 async function tentar(elm, cmd, timeout) {
   try {
     return await elm.enviar(cmd, timeout ? { timeout } : undefined);
@@ -131,7 +147,7 @@ export async function lerMotor(elm, { aoPasso, agora = () => new Date() } = {}) 
   const r = {
     versao: VERSAO, quando: agora().toISOString(), ok: false, etapa: null, motivo: null, adaptador: null, rede: null, modulos: [], motor: null,
     motorLigado: null, luz: null, contagem: null, falhas: [], listas: {}, retrato: { estado: 'sem resposta', codigo: null, valores: [] },
-    sensores: [], sondas: [], malha: null, combustivel: null, norma: null, testes: null, segundos: null,
+    sensores: [], sondas: [], malha: null, combustivel: null, norma: null, testes: null, central: null, carro: null, segundos: null,
   };
   const inicio = Date.now();
   const passo = (i) => aoPasso?.({ i, de: PASSOS.length, texto: PASSOS[i] });
@@ -245,6 +261,16 @@ export async function lerMotor(elm, { aoPasso, agora = () => new Date() } = {}) 
       r.norma = t ? NORMA[t] ?? `código ${t}` : null;
     }
   }
+  // Que carro é. Fica por último: se a ligação cair só aqui, a leitura já está inteira. E depois do chassi não sai mais nenhum pedido.
+  try {
+    r.central = numeroDaCentral(letrasDoModo9((await pedir('0904')).porId.get(r.motor), 0x04, can));
+    for (const msgs of (await pedir('0902')).porId.values()) r.carro ??= marcaEAno(ascii(letrasDoModo9(msgs, 0x02, can)), agora().getFullYear());
+  } catch {
+    // o que não veio fica AUSENTE
+  } finally {
+    descartarChassi(elm.log);
+  }
+
   const rpm = r.sensores.find((s) => s.pid === 0x0c)?.valor;
   r.motorLigado = rpm === undefined ? null : rpm > 400;
   r.ok = true;

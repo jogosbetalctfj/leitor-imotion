@@ -6,7 +6,7 @@ import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { lerMotor } from '../oficina/leitura-oficina.js';
 import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
 import { Casos, textoDaContagem } from '../oficina/casos.js';
-import { QUEIXAS, dataHora, emFrase, linhasDoLog, navegador, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
+import { QUEIXAS, ausentes, carroPelaCentral, dataHora, emFrase, linhasDoLog, navegador, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
 
 const fuso = 'America/Sao_Paulo';
 const memoria = (inicio = {}) => {
@@ -23,12 +23,12 @@ test('o texto leva os fatos e as respostas da oficina, e não leva o apelido do 
   const { r, log } = await ler('falhando');
   const casos = new Casos(memoria());
   const { n } = casos.novaLeitura(r, log);
-  const caso = casos.mudar(n, { apelido: 'Gol do João RIO2A18', combustivel: 'Etanol', queixas: ['Falhando', 'Sem força'], ano: '2011 em diante' });
+  const caso = casos.mudar(n, { apelido: 'Gol do João RIO2A18', combustivel: 'Etanol', queixas: ['Falhando', 'Sem força'] });
   const t = textoDaLeitura(r, caso, { log, fuso });
   assert.ok(!/João|RIO2A18|Gol/.test(t));
-  assert.match(t, /^\*Leitura 001\* · 04\/01\/2027 09:30\n\*Luz da injeção:\* acesa · motor ligado\n/);
+  assert.match(t, /^\*Leitura 001\* · 04\/01\/2027 09:30\n\*Carro:\* Chevrolet, ano-modelo 2013\n\*Luz da injeção:\* acesa · motor ligado\n/);
   assert.match(t, /• P0303 \(confirmada\): Falha de combustão no cilindro 3\n• P0171 \(pendente\): Mistura pobre/);
-  assert.match(t, /\*A oficina informou:\* queixa: falhando, sem força · combustível na hora da leitura: etanol · ano: 2011 em diante/);
+  assert.match(t, /\*A oficina informou:\* queixa: falhando, sem força · combustível na hora da leitura: etanol\n/);
   assert.match(t, /\*AUSENTE:\* falhas permanentes \(o carro disse que não oferece essa lista\)\n\*Não foi lido:\* câmbio, ABS, airbag, painel/);
   assert.match(t, /\n03: 7E8 04 43 01 03 03\n/); // dado bruto, para conferir a leitura depois
   assert.ok(!t.includes('SIMULADO'));
@@ -57,9 +57,40 @@ test('motor frio: o texto avisa que o ajuste e as sondas ainda não valem', asyn
   assert.match(textoDaLeitura((await ler('falhando')).r, { n: 4, queixas: [] }, { fuso }), /\nmalha fechada, a sonda corrige a mistura\n/);
 });
 
-test('leitura guardada antes da troca de versão sai com a versão em que foi feita', async () => {
-  const { r } = await ler('limpo');
-  assert.match(textoDaLeitura({ ...r, versao: 'ensaio 1' }, { n: 5, queixas: [] }, { fuso }), /· página ensaio 1$/m);
+test('que carro é: o que a central disse, o que faltou e o número da peça', async () => {
+  const texto = (r, caso) => textoDaLeitura(r, { n: 6, queixas: [], ...caso }, { fuso });
+  const { r } = await ler('falhando');
+  assert.match(texto(r), /^Técnico: .* · central SIMULADA-01 0303 · adaptador /m);
+  assert.equal(carroPelaCentral({ carro: { marca: 'Fiat', ano: null } }), 'Fiat');
+  assert.equal(carroPelaCentral({ carro: { marca: null, ano: 2017 } }), 'Ano-modelo 2017');
+  assert.equal(carroPelaCentral({ carro: null }) + carroPelaCentral({}), '');
+
+  const calado = (await ler('limpo')).r;
+  assert.match(texto(calado), /\*AUSENTE:\* marca e ano do carro \(não vieram da central\)\n[^]* · central AUSENTE · /);
+  assert.ok(!/\*Carro:/.test(texto(calado)));
+  assert.match(ausentes((await ler('muitas')).r).join(), /marca do carro \(fabricante fora da nossa lista\)/);
+});
+
+test('o ano que a central informa já vem marcado; a oficina corrige, e a correção aparece no texto', async () => {
+  const casos = new Casos(memoria());
+  const { r } = await ler('antigo'); // 2008
+  const caso = casos.novaLeitura(r);
+  assert.equal(caso.ano, 'Até 2008');
+  assert.deepEqual(casos.contagem().porAno, { 'Até 2008': { total: 1, leu: 1 } });
+  const texto = () => textoDaLeitura(r, caso, { fuso });
+  assert.ok(!/A oficina informou/.test(texto())); // foi a central que disse, não a oficina
+  casos.mudar(caso.n, { ano: '2011 em diante' });
+  assert.match(texto(), /\*Carro:\* Fiat, ano-modelo 2008\n[^]*\*A oficina informou:\* ano: 2011 em diante\n/);
+  assert.deepEqual(casos.contagem().porAno, { '2011 em diante': { total: 1, leu: 1 } });
+  assert.equal(casos.novaLeitura((await ler('limpo')).r).ano, null);
+});
+
+test('leitura guardada por versão antiga: sai com a versão em que foi feita e não diz que faltou o que ela não perguntava', async () => {
+  const { central, carro, ...antiga } = (await ler('limpo')).r;
+  const t = textoDaLeitura({ ...antiga, versao: 'ensaio 1' }, { n: 5, queixas: [], ano: '2011 em diante' }, { fuso });
+  assert.match(t, /· página ensaio 1$/m);
+  assert.match(t, /\*A oficina informou:\* ano: 2011 em diante\n/);
+  assert.ok(!/central|AUSENTE/.test(t), t);
 });
 
 test('nome do navegador: a marca de verdade, não o motor nem a marca falsa', () => {
