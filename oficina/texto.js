@@ -4,7 +4,7 @@ import { nomeDaFalha } from './falhas.js';
 import { VERSAO } from './leitura-oficina.js';
 
 export const COMBUSTIVEIS = ['Gasolina', 'Etanol', 'Misturado', 'GNV', 'Diesel', 'Não sei'];
-export const QUEIXAS = ['Luz acesa', 'Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', 'Revisão', 'Outra coisa'];
+export const QUEIXAS = ['Luz acesa', 'Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', 'Câmbio', 'Revisão', 'Outra coisa'];
 export const ANOS = ['Até 2008', '2009 ou 2010', '2011 em diante', 'Não sei'];
 
 export const numero = (n) => String(n).padStart(3, '0');
@@ -13,6 +13,21 @@ export function valor({ valor: v, un, casas = 0, sinal }) {
   const n = v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
   const junto = un === '%' || un?.startsWith('°');
   return `${sinal && v > 0 ? '+' : ''}${n}${un ? `${junto ? '' : ' '}${un}` : ''}`;
+}
+
+// Tudo o que foi medido na hora. A tensão abre a lista: é medida pelo adaptador (por isso não tem PID) e existe mesmo sem nenhum sensor.
+export function medidas(r) {
+  const v = r.adaptador?.tensao;
+  return [...(v == null ? [] : [{ nome: 'tensão da bateria', un: 'V', casas: 1, valor: v }]), ...r.sensores, ...r.sondas];
+}
+
+// Com o motor frio, a central ainda não usa a sonda para corrigir a mistura.
+export const notaDoMotorFrio = (r) => (r.malha?.includes('ainda frio') ? 'o ajuste de combustível e as sondas só valem com o motor quente' : '');
+
+// O navegador se apresenta com uma lista: a marca, o motor (Chromium) e uma marca falsa, posta de propósito ("Not A;Brand").
+export function navegador(marcas = []) {
+  const m = marcas.find(({ brand }) => !/^chromium$|not.a.brand/i.test(brand)) ?? marcas.find(({ brand }) => brand === 'Chromium');
+  return m ? `${m.brand} ${m.version}` : null;
 }
 
 export function dataHora(iso, fuso) {
@@ -57,6 +72,7 @@ export function linhasDoLog(log) {
   return linhas;
 }
 
+const minuscula = (s) => (s === 'GNV' ? s : s.toLowerCase());
 const emLinha = (sensores) => sensores.map((s) => `${s.nome} ${valor(s)}`).join(' · ');
 export const SIMULADO = '*CARRO SIMULADO, dados inventados*';
 const bruto = (log) => (log.length ? ['', '*Dados brutos, para conferência:*', ...linhasDoLog(log)] : []);
@@ -76,7 +92,9 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
   } else t.push(`*Falhas:* ${r.listas.confirmada === 'lida' ? 'nenhuma guardada no motor' : 'AUSENTE'}`);
 
   if (r.retrato.codigo) t.push('', `*Retrato do momento da ${r.retrato.codigo}:*`, emLinha(r.retrato.valores) || 'AUSENTE');
-  if (r.sensores.length) t.push('', '*Agora:*', emLinha([...r.sensores, ...r.sondas]), ...(r.malha ? [`malha ${r.malha}`] : []));
+  const agora = medidas(r);
+  const frio = notaDoMotorFrio(r);
+  if (agora.length) t.push('', '*Agora:*', emLinha(agora), ...(r.malha ? [`malha ${r.malha}${frio && `: ${frio}`}`] : []));
   if (r.testes?.length) {
     const faltam = r.testes.filter((x) => !x.completo).map((x) => x.nome);
     t.push('', `*Testes internos do carro:* ${r.testes.length - faltam.length} de ${r.testes.length} completos${faltam.length ? `. Faltam: ${faltam.join(', ')}` : ''}`);
@@ -84,7 +102,7 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
 
   const informado = [
     caso.queixas?.length && `queixa: ${caso.queixas.join(', ').toLowerCase()}`,
-    caso.combustivel && `combustível no tanque: ${caso.combustivel.toLowerCase()}`,
+    caso.combustivel && `combustível na hora da leitura: ${minuscula(caso.combustivel)}`,
     caso.ano && `ano: ${caso.ano.toLowerCase()}`,
     caso.apagou && 'precisou apagar a falha com outro aparelho',
   ].filter(Boolean);
@@ -99,9 +117,8 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
     r.norma && `norma ${r.norma}`,
     r.combustivel && `combustível pelo módulo: ${r.combustivel}`,
     `adaptador ${r.adaptador?.versao ?? 'AUSENTE'}`,
-    r.adaptador?.tensao != null && `${valor({ valor: r.adaptador.tensao, un: 'V', casas: 1 })} na tomada`,
     `${r.segundos} s`,
-    `página ${VERSAO}`,
+    `página ${r.versao}`,
     aparelho,
   ];
   t.push(`Técnico: ${tecnico.filter(Boolean).join(' · ')}`, ...bruto(log));

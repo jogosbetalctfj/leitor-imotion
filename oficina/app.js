@@ -6,7 +6,9 @@ import { CARROS, CarroOficina } from './demo-oficina.js';
 import { nomeDaFalha } from './falhas.js';
 import { PASSOS, lerMotor, veredito } from './leitura-oficina.js';
 import { TransporteLembrado, motivoDaAbertura } from './ligacao.js';
-import { ANOS, COMBUSTIVEIS, QUEIXAS, ausentes, dataHora, emFrase, foraDoAlcance, numero, outroModulo, textoDaFalha, textoDaLeitura, valor } from './texto.js';
+import {
+  ANOS, COMBUSTIVEIS, QUEIXAS, ausentes, dataHora, emFrase, foraDoAlcance, medidas, navegador, notaDoMotorFrio, numero, outroModulo, textoDaFalha, textoDaLeitura, valor,
+} from './texto.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -217,7 +219,7 @@ function notaDoVeredito(r) {
   return '';
 }
 
-const NA_FRENTE = [0x0c, 0x05, 0x0b, 0x10, 0x11, 0x06, 0x07, 0x42]; // o que se olha primeiro; o resto fica na dobra
+const NA_FRENTE = [0x0c, 0x05, 0x0b, 0x10, 0x11, 0x06, 0x07]; // o que se olha primeiro, depois da tensão; o resto fica na dobra
 
 function abrirLeitura(caso) {
   atual = caso;
@@ -250,12 +252,15 @@ function abrirLeitura(caso) {
   $('retrato-titulo').textContent = `Quando a ${r.retrato.codigo} apareceu`;
   $('retrato').replaceChildren(...r.retrato.valores.map(par));
 
-  $('bloco-agora').hidden = !r.sensores.length;
+  const agora = medidas(r);
+  const frio = notaDoMotorFrio(r);
+  $('bloco-agora').hidden = !agora.length;
   $('agora-titulo').textContent = r.motorLigado === null ? 'Agora' : `Agora, com o motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
-  $('agora').replaceChildren(...r.sensores.filter((s) => NA_FRENTE.includes(s.pid)).map(par));
+  $('agora').replaceChildren(...agora.filter((s) => !s.pid || NA_FRENTE.includes(s.pid)).map(par));
+  $('agora-nota').textContent = frio && `Motor ainda frio: ${frio}.`;
   $('dobra-sensores').open = false;
   $('todos-sensores').replaceChildren(
-    ...[...r.sensores, ...r.sondas].map(par),
+    ...agora.map(par),
     ...[['malha', r.malha], ['combustível, segundo o carro', r.combustivel], ['norma do carro', r.norma], ['ligação', r.rede.nome]].filter(([, v]) => v).map(([n, v]) => parDeTexto(n, v)),
   );
 
@@ -301,8 +306,7 @@ const contagemEmTexto = () => textoDaContagem(casos.contagem(), { dia: (iso) => 
 async function aparelho() {
   try {
     const d = await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion', 'fullVersionList']);
-    const chrome = d.fullVersionList.find((x) => x.brand === 'Google Chrome') ?? d.fullVersionList.find((x) => x.brand === 'Chromium');
-    return [d.model, `${d.platform} ${d.platformVersion}`, chrome && `${chrome.brand} ${chrome.version}`].filter(Boolean).join(' · ');
+    return [d.model, `${d.platform} ${d.platformVersion}`, navegador(d.fullVersionList)].filter(Boolean).join(' · ');
   } catch {
     return null;
   }
@@ -332,7 +336,7 @@ $('bt-mandar').onclick = async () => {
   abrirEnvio(`Mandar a leitura ${numero(caso.n)}`, () => textoDaLeitura(caso.leitura, caso, { log: caso.log, aparelho: ap, simulado: Boolean(demo) }), {
     perguntas: [
       pergunta('Por que o carro veio?', QUEIXAS, () => caso.queixas, mudar('queixas'), { varias: true, apoio: 'pode marcar mais de um' }),
-      pergunta('Combustível no tanque agora', COMBUSTIVEIS, () => caso.combustivel, mudar('combustivel')),
+      pergunta('Combustível na hora da leitura', COMBUSTIVEIS, () => caso.combustivel, mudar('combustivel'), { apoio: 'carro a gás: marque em qual estava rodando' }),
       pergunta('Ano do carro', ANOS, () => caso.ano, mudar('ano')),
     ],
     aoMandar: () => {

@@ -65,6 +65,7 @@ button.disco:active { background: #0b3f43; }
 .antes li::before { content: counter(a); color: var(--marca); font-weight: 800; }
 .passo { text-align: center; font-size: 1.25rem; font-weight: 700; }
 .apoio { color: var(--suave); font-size: .92rem; }
+.apoio:empty { display: none; }
 .centro { text-align: center; }
 
 .bloco, .dobra { background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px; }
