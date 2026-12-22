@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ELM } from '../src/elm.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
-import { lerMotor } from '../oficina/leitura-oficina.js';
+import { VERSAO, lerMotor } from '../oficina/leitura-oficina.js';
 import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
 import { Casos, textoDaContagem } from '../oficina/casos.js';
-import { QUEIXAS, ausentes, carroPelaCentral, dataHora, emFrase, linhasDoLog, medidas, navegador, notaDoMotorFrio, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
+import { QUEIXAS, ausentes, avisoDoCambio, carroPelaCentral, dataHora, emFrase, linhasDoLog, medidas, navegador, notaDoMotorFrio, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
 
 const fuso = 'America/Sao_Paulo';
 const memoria = (inicio = {}) => {
@@ -53,10 +53,27 @@ test('a tensão diz em que condição foi medida: motor ligado, só a chave, ou 
   assert.equal(nome({ ...(await ler('limpo')).r, motorLigado: null }), 'tensão da bateria');
 });
 
+// Carro que veio pelo câmbio, leitura do motor limpa: nada na tela dizia por onde seguir.
+test('queixa de câmbio: avisa que a leitura é só do motor e aponta para o leitor do I-Motion', async () => {
+  assert.ok(QUEIXAS.includes('Câmbio ou embreagem'));
+  const aviso = async (carro, queixas = ['Luz acesa', 'Câmbio ou embreagem']) => avisoDoCambio({ queixas, leitura: (await ler(carro)).r });
+  for (const queixas of [[], ['Outra coisa']]) assert.equal(await aviso('cambio', queixas), null);
+  const semMarca = await aviso('limpo'); // a central não disse a marca: pode ser um
+  assert.equal(semMarca.leitor, true);
+  assert.equal(semMarca.titulo, 'O defeito do câmbio não aparece nesta leitura');
+  assert.match(semMarca.texto, /^Ela é só do motor\. Para Volkswagen I-Motion.*Só testar o adaptador/);
+  const vw = await aviso('cambio'); // aqui o câmbio respondeu, e as falhas básicas dele estão na lista
+  assert.equal(vw.leitor, true);
+  assert.equal(vw.titulo, 'Do câmbio, esta leitura só traz o básico');
+  assert.match(vw.texto, /^Os detalhes ficam no módulo dele\. Para Volkswagen I-Motion/);
+  const outro = await aviso('falhando'); // Chevrolet
+  assert.equal(outro.leitor, false);
+  assert.ok(/só do motor/.test(outro.texto) && !/I-Motion/.test(outro.texto));
+});
+
 test('carro a gás com o câmbio ruim: ter o kit não quer dizer que estava no gás', async () => {
-  assert.ok(QUEIXAS.includes('Câmbio'));
   const { r } = await ler('limpo');
-  const informou = (caso) => textoDaLeitura(r, { n: 2, queixas: ['Câmbio'], ...caso }, { fuso }).match(/\*A oficina informou:\* queixa: câmbio · combustível na hora da leitura: (.*)/)[1];
+  const informou = (caso) => textoDaLeitura(r, { n: 2, queixas: ['Câmbio ou embreagem'], ...caso }, { fuso }).match(/\*A oficina informou:\* queixa: câmbio ou embreagem · combustível na hora da leitura: (.*)/)[1];
   assert.equal(informou({ combustivel: 'GNV', noGas: true }), 'GNV');
   assert.equal(informou({ combustivel: 'GNV', noGas: false }), 'álcool ou gasolina (o carro tem kit de gás)');
   for (const noGas of [null, undefined]) assert.equal(informou({ combustivel: 'GNV', noGas }), 'não confirmado (o carro tem kit de gás)'); // undefined: guardada antes de a pergunta existir
@@ -176,7 +193,7 @@ test('lista que não chegou inteira sai como AUSENTE, nunca como "nenhuma"', asy
 
 test('quando não lê, o texto diz em que ponto parou', () => {
   const t = textoDaFalha({ etapa: 'carro-mudo', motivo: 'o adaptador não conseguiu falar com o carro', quando: '2027-01-04T12:30:00Z', ano: 'Até 2008', fuso, aparelho: 'SM-A546E' });
-  assert.equal(t, '*Não leu* · 04/01/2027 09:30\n*O que aconteceu:* o carro não respondeu\n*Ano do carro:* até 2008\nTécnico: aviso "o adaptador não conseguiu falar com o carro" · página ensaio 3 · SM-A546E');
+  assert.equal(t, `*Não leu* · 04/01/2027 09:30\n*O que aconteceu:* o carro não respondeu\n*Ano do carro:* até 2008\nTécnico: aviso "o adaptador não conseguiu falar com o carro" · página ${VERSAO} · SM-A546E`);
 });
 
 test('números como na oficina: vírgula, sinal e unidade', () => {
