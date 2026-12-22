@@ -22,6 +22,13 @@
 // inicioIncompletoK: com ATKW1 o adaptador acusa que o fim do início não veio.
 // tensaoMv: tensão fixa na tomada (o carro real deu 12,3 V com a ignição ligada).
 // motorParado: ignição ligada e motor desligado (rotação 0), como na leitura real.
+// v6, hipóteses para o câmbio calado da v5 (o carro real, em 22/12/2026, ficou calado a 3E e 1A 9B no 02 e no 18):
+// pausaK (ms): o câmbio ignora o pedido que chega antes desse tempo depois do início e, depois disso, a sessão
+//   inteira (só um início novo o acorda); com o ATSI e uma pausa, responde.
+// funcionalK: responde também à pergunta para todos (cabeçalho C1 33 F1), dizendo o próprio endereço.
+// exigeSessaoK: antes da sessão (10 81 ou 10 89) ignora todo pedido, até o 3E, sem recusa.
+// semSIK: o adaptador não conhece o ATSI (responde "?"). siErroK: o ATSI sempre acusa erro, mas o início
+//   pelo 1º pedido funciona (para testar o caminho de volta).
 import { hex2 } from './protocolo.js';
 
 const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
@@ -32,10 +39,12 @@ export class TransporteDemo {
     atraso = 20, repetir = true, cambio = 'linhaK', adaptador = 'bom', finge = null, motorK = null, cambioOBD = true,
     corta = [], falhasMotor = [[0x07, 0x00]], semRedeCambio = false,
     redeCalada = false, motorTP20 = true, kbK = [0xef, 0x8f], cabecalhoK = '02', sessaoK = false, inicioIncompletoK = false,
-    tensaoMv = null, motorParado = false,
+    tensaoMv = null, motorParado = false, pausaK = 0, funcionalK = false, exigeSessaoK = false,
+    semSIK = false, siErroK = false,
   } = {}) {
     this.semRedeCambio = semRedeCambio;
     Object.assign(this, { redeCalada, motorTP20, kbK, cabecalhoK, sessaoK, inicioIncompletoK, tensaoMv, motorParado });
+    Object.assign(this, { pausaK, funcionalK, exigeSessaoK, semSIK, siErroK });
     this.cambioOBD = cambioOBD;
     this.corta = new Set(corta);
     this.falhasMotor = falhasMotor;
@@ -68,6 +77,8 @@ export class TransporteDemo {
     this.kw = '1:-- 2:--'; // como o ELM327 real antes de qualquer início da linha K
     this.kwConfere = true; // ATKW1 é o padrão
     this.kSessao = false;
+    this.kInicioEm = 0;
+    this.kEnvenenada = false;
     this.baud = 10;
   }
 
@@ -196,6 +207,12 @@ export class TransporteDemo {
     if ((m = c.match(/^IB(10|96)$/))) {
       this.baud = Number(m[1]);
       return ['OK'];
+    }
+    if (c === 'SI') {
+      // início lento sozinho; o ELM327 só aceita com o protocolo 3 ou 4
+      if (this.semSIK || (this.proto !== '4' && this.proto !== '3')) return ['?'];
+      if (this.siErroK) return ['BUS INIT: ...ERROR'];
+      return [this._iniciarK()];
     }
     if (c === 'PC') {
       this.kInit = false;
@@ -359,23 +376,38 @@ export class TransporteDemo {
     return null;
   }
 
+  // Início lento no endereço do ATIIA (pelo 1º pedido ou pelo ATSI).
+  _iniciarK() {
+    const r = this._atendeK(this.iia);
+    this.kw = r ? `1:${hex2(r.kb[0])} 2:${hex2(r.kb[1])}` : '1:-- 2:--';
+    if (!r || r.kw1281) return 'BUS INIT: ...ERROR'; // KW1281: o ELM327 recebe as palavras, mas não segue
+    if (this.kwConfere && this.inicioIncompletoK && this.iia === '02') return 'BUS INIT: ...ERROR';
+    this.kInit = true;
+    this.kAlvo = this.iia;
+    this.kSessao = false;
+    this.kInicioEm = Date.now();
+    this.kEnvenenada = false;
+    return 'BUS INIT: ...OK';
+  }
+
   // Linha K (ATSP4): início lento no endereço do ATIIA; responde em KWP2000 com cabeçalho e soma.
   _linhaK(b) {
     const antes = [];
     if (!this.kInit) {
-      const r = this._atendeK(this.iia);
-      this.kw = r ? `1:${hex2(r.kb[0])} 2:${hex2(r.kb[1])}` : '1:-- 2:--';
-      if (!r || r.kw1281) return ['BUS INIT: ...ERROR']; // KW1281: o ELM327 recebe as palavras, mas não segue
-      if (this.kwConfere && this.inicioIncompletoK && this.iia === '02') return ['BUS INIT: ...ERROR'];
-      this.kInit = true;
-      this.kAlvo = this.iia;
-      this.kSessao = false;
-      antes.push('BUS INIT: ...OK');
+      const r = this._iniciarK();
+      if (r.includes('ERROR')) return [r];
+      antes.push(r);
     }
     // v5: o módulo só responde ao endereço do cabeçalho que ele espera (o 2º byte do ATSH de 3 bytes)
     const destino = /^[0-9A-F]{6}$/.test(this.e.sh ?? '') ? this.e.sh.slice(2, 4) : this.kAlvo;
     const ouve = this.kAlvo === '02' ? this.cabecalhoK : this.kAlvo;
-    if (!ouve || destino !== ouve) return [...antes, 'NO DATA'];
+    // v6: a pergunta para todos (C1 33 F1) chega ao câmbio que ouve o endereço funcional
+    const funcional = /^C/.test(this.e.sh ?? '') && destino === '33' && this.funcionalK && this.kAlvo === '02';
+    if (!ouve || (destino !== ouve && !funcional)) return [...antes, 'NO DATA'];
+    // v6: pedido cedo demais depois do início estraga a sessão inteira (só um início novo acorda o câmbio)
+    if (this.kAlvo === '02' && this.pausaK && Date.now() - this.kInicioEm < this.pausaK) this.kEnvenenada = true;
+    if (this.kEnvenenada) return [...antes, 'NO DATA'];
+    if (this.kAlvo === '02' && this.exigeSessaoK && !this.kSessao && b[0] !== 0x10) return [...antes, 'NO DATA'];
     const ecu = parseInt(ouve, 16);
     let d;
     if (b[0] === 0x10 && (b[1] === 0x89 || b[1] === 0x81) && b.length === 2) {

@@ -47,6 +47,21 @@ Os passos que dependem de um comando fingido são pulados, com o motivo escrito.
 
 O botão **Marcar** põe na linha do tempo o momento em que aparece "Falha no sistema" no painel. A linha do tempo vai para o relatório e para uma planilha (CSV). Só pedidos de leitura: sessão padrão (10 89), identificação (1A 9B) e blocos (21 xx), os mesmos do "Ler tudo".
 
+## Versão 6: pausa depois do início, pergunta para todos e a faixa 18 a 1F
+
+No teste real da versão 5 (22/12/2026, 19:50 UTC), o câmbio aceitou o início de novo, até o fim (conferência ATKW1 completa), e ficou calado aos 4 pedidos: 3E e 1A 9B, com 02 e com 18 no cabeçalho. Todos saíram logo depois do início. A versão 6 faz o mesmo e, se nada responder, uma busca em até 4 rodadas. Cada rodada fecha a conversa (ATPC), espera 6 s para o módulo largar, faz o início sozinho (ATSI, com a conferência ligada) e espera 0,5 s antes do 1º pedido, como o kw1281test faz (300 ms) "em hardware real". Para na 1ª resposta, positiva ou recusa:
+
+| Rodada | Cabeçalho | Pedidos |
+|---|---|---|
+| 1 | 02 (o do início) | 3E, sessão 10 81 e 10 89, identificações 1A 9B, 1A 80, 1A 90 e 1A 91 |
+| 2 | C1 33 F1 (para todos: quem responde diz o próprio endereço) e 18 | 3E e 10 81; no 18 também 1A 9B |
+| 3 | 19, 1A, 1B e 1C | 3E |
+| 4 | 1D, 1E, 1F e 10 | 3E |
+
+O que achar vira o caminho do resto da leitura (identificação, sessão, falhas e blocos) e do câmbio ao vivo. Se o adaptador não aceitar o ATSI, o 1º pedido faz o início e a pausa vem logo depois dele. Também mudou: no "Só testar o adaptador", o pedido ao 7E1 espera até 10 s, porque no modo automático o ELM327 refaz a busca do protocolo antes do NO DATA (no carro real passou de 3 s e o teste deu "não deu para saber").
+
+Se nenhuma rodada responder, o relatório diz isso e aponta os dois próximos passos: cabo KKL (USB) com o kw1281test num computador, que controla o tempo entre os bytes, ou escutar o scanner da oficina com um cabo Y. Demonstrações (dados inventados, hipóteses): `?demo=pausa` (o câmbio só responde com a pausa), `?demo=funcional` (responde no 1C e se revela à pergunta para todos) e `?demo=calado` (nada responde).
+
 ## Versão 5: o câmbio acordou na linha K
 
 No teste real de 22/12/2026, com o adaptador novo, o câmbio respondeu ao início da linha K no endereço 02 com as palavras-chave 6B 8F (KWP2000): está vivo e ligado ao pino 7 da tomada. Mas o pedido seguinte (identificação, 1A 9B) ficou sem resposta. A versão 5 tenta o que a ferramenta aberta kw1281test documenta para esse sintoma ("o início completa e o 1º pedido fica sem nada"):

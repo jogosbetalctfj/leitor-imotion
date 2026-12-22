@@ -64,7 +64,9 @@ export async function testarAdaptador(elm, { motor = true } = {}) {
 
   // 2. ATSH: pedido 01 00 endereçado ao câmbio (7E1). O motor não pode responder.
   await tentar(elm, 'ATSH7E1');
-  const sh = await tentar(elm, '0100', { timeout: 3000 });
+  // v6: ninguém responde a este pedido, e no modo automático o ELM327 refaz a busca do protocolo antes do
+  // NO DATA. No carro real (22/12/2026) isso passou de 3 s e o teste ficou "não deu para saber".
+  const sh = await tentar(elm, '0100', { timeout: 10000 });
   anotar('SH', motor ? julgarFiltro(sh, 'o endereço (ATSH7E1)') : semReferencia, sh);
   await tentar(elm, 'ATSH7DF');
 

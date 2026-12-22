@@ -50,6 +50,9 @@ export function fonteAoVivo(r) {
       tipo: 'linhaK', baud: k.baud === 9600 ? 96 : 10, blocos: escolher(k.blocos),
       // v5: o endereço a que o câmbio respondeu e a sessão que ele aceitou no "Ler tudo"
       cabecalho: k.cabecalho, sessao: k.sessaoPedido ?? null,
+      // v6: se o câmbio só respondeu na busca (com pausa depois do início), o ao vivo repete o mesmo jeito
+      pausa: k.busca?.achou ? k.busca.pausa : 0,
+      pares: k.busca?.achou ? [[k.busca.achou.cab, k.busca.achou.pedido]] : null,
       texto: 'pela linha K: blocos de medição do câmbio',
     };
   }
@@ -130,8 +133,9 @@ export function criarAoVivoBlocos(elm, fonte, { aoAmostra = () => {} } = {}) {
   async function porLinhaK() {
     try {
       // o primeiro pedido faz o início lento (5 baud), cerca de 2,6 s; v5: no endereço que respondeu no "Ler tudo"
-      const cab = parseInt(fonte.cabecalho ?? '02', 16);
-      const k = await abrirLinhaK(elm, { endereco: 0x02, baud: fonte.baud ?? 10, cabecalhos: [cab], sondas: ['3E', '1A9B'] });
+      const cab = fonte.cabecalho ?? '02';
+      const pares = fonte.pares ?? [[cab, '3E'], [cab, '1A9B']];
+      const k = await abrirLinhaK(elm, { endereco: 0x02, baud: fonte.baud ?? 10, pares, pausa: fonte.pausa ?? 0 });
       if (!k.cabecalho) throw new Error(`o câmbio não respondeu pela linha K (${k.erro ?? 'sem resposta'})`);
       const pedir = async (cmd, timeout) => analisar(await tentar(elm, cmd, { ctx: 'kwp', timeout }), '4').quadros.find((x) => x.id === k.origem)?.bytes;
       if (fonte.sessao) await pedir(fonte.sessao, 4000);
