@@ -6,16 +6,16 @@ import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { lerMotor } from '../oficina/leitura-oficina.js';
 import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
 import { Casos, textoDaContagem } from '../oficina/casos.js';
-import { QUEIXAS, ausentes, carroPelaCentral, dataHora, emFrase, linhasDoLog, navegador, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
+import { QUEIXAS, ausentes, carroPelaCentral, dataHora, emFrase, linhasDoLog, medidas, navegador, notaDoMotorFrio, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
 
 const fuso = 'America/Sao_Paulo';
 const memoria = (inicio = {}) => {
   const m = new Map(Object.entries(inicio));
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
 };
-async function ler(nome) {
+async function ler(nome, quando = '2027-01-04T12:30:00Z') {
   const elm = new ELM(new CarroOficina(CARROS[nome], { atraso: 0 }));
-  const r = await lerMotor(elm, { agora: () => new Date('2027-01-04T12:30:00Z') });
+  const r = await lerMotor(elm, { agora: () => new Date(quando) });
   return { r, log: elm.log };
 }
 
@@ -36,25 +36,90 @@ test('o texto leva os fatos e as respostas da oficina, e não leva o apelido do 
 });
 
 // O que o primeiro carro de verdade mostrou que faltava.
-test('a tensão da bateria abre a lista do "Agora", mesmo quando nenhum sensor responde', async () => {
+test('a tensão abre a lista do "Agora", mesmo quando nenhum sensor responde', async () => {
   const { r } = await ler('falhando');
   const t = textoDaLeitura(r, { n: 1, queixas: [] }, { fuso });
-  assert.match(t, /\n\*Agora:\*\ntensão da bateria 14,0 V · rotação 850 rpm · /);
+  assert.match(t, /\n\*Agora:\*\ntensão com o motor ligado 14,0 V · rotação 850 rpm · /);
   assert.equal(t.match(/14,0 V/g).length, 1); // uma vez só: saiu da linha técnica
-  assert.match(textoDaLeitura({ ...r, sensores: [], sondas: [], malha: null }, { n: 1, queixas: [] }, { fuso }), /\n\*Agora:\*\ntensão da bateria 14,0 V\n/);
-  assert.ok(!/tensão da bateria/.test(textoDaLeitura({ ...r, adaptador: { ...r.adaptador, tensao: null } }, { n: 1, queixas: [] }, { fuso })));
+  assert.match(textoDaLeitura({ ...r, sensores: [], sondas: [], malha: null }, { n: 1, queixas: [] }, { fuso }), /\n\*Agora:\*\ntensão com o motor ligado 14,0 V\n/);
+  assert.ok(!/tensão com/.test(textoDaLeitura({ ...r, adaptador: { ...r.adaptador, tensao: null } }, { n: 1, queixas: [] }, { fuso })));
 });
 
-test('carro a gás com o câmbio ruim: a queixa existe na lista e o GNV continua sigla', async () => {
+// 12,2 V com a chave ligada pareceu bateria fraca; com tudo desligado, a mesma bateria tinha 12,8 V.
+test('a tensão diz em que condição foi medida: motor ligado, só a chave, ou não se sabe', async () => {
+  const nome = (r) => medidas(r)[0].nome;
+  assert.equal(nome((await ler('falhando')).r), 'tensão com o motor ligado');
+  assert.equal(nome((await ler('limpo')).r), 'tensão com a chave ligada');
+  assert.equal(nome({ ...(await ler('limpo')).r, motorLigado: null }), 'tensão da bateria');
+});
+
+test('carro a gás com o câmbio ruim: ter o kit não quer dizer que estava no gás', async () => {
   assert.ok(QUEIXAS.includes('Câmbio'));
-  const t = textoDaLeitura((await ler('limpo')).r, { n: 2, queixas: ['Câmbio'], combustivel: 'GNV' }, { fuso });
-  assert.match(t, /\*A oficina informou:\* queixa: câmbio · combustível na hora da leitura: GNV\n/);
+  const { r } = await ler('limpo');
+  const informou = (caso) => textoDaLeitura(r, { n: 2, queixas: ['Câmbio'], ...caso }, { fuso }).match(/\*A oficina informou:\* queixa: câmbio · combustível na hora da leitura: (.*)/)[1];
+  assert.equal(informou({ combustivel: 'GNV', noGas: true }), 'GNV');
+  assert.equal(informou({ combustivel: 'GNV', noGas: false }), 'álcool ou gasolina (o carro tem kit de gás)');
+  for (const noGas of [null, undefined]) assert.equal(informou({ combustivel: 'GNV', noGas }), 'não confirmado (o carro tem kit de gás)'); // undefined: guardada antes de a pergunta existir
+  assert.equal(informou({ combustivel: 'Etanol' }), 'etanol');
 });
 
-test('motor frio: o texto avisa que o ajuste e as sondas ainda não valem', async () => {
-  const aviso = /malha aberta, motor ainda frio: o ajuste de combustível e as sondas só valem com o motor quente\n/;
-  assert.match(textoDaLeitura((await ler('limpo')).r, { n: 3, queixas: [] }, { fuso }), aviso);
-  assert.match(textoDaLeitura((await ler('falhando')).r, { n: 4, queixas: [] }, { fuso }), /\nmalha fechada, a sonda corrige a mistura\n/);
+test('motor frio ou morno: o texto avisa que a mistura ainda não se julga', async () => {
+  const aviso = 'Com o motor frio, o ajuste de combustível e as sondas ainda não servem para julgar a mistura.';
+  const texto = (r) => textoDaLeitura(r, { n: 3, queixas: [] }, { fuso });
+  assert.ok(texto((await ler('limpo')).r).includes(`\nmalha aberta, motor ainda frio\n${aviso}\n`));
+  const { r } = await ler('falhando'); // 92 °C, malha fechada
+  assert.match(texto(r), /\nmalha fechada, a sonda corrige a mistura\n\n/);
+  const com = (agua, motorLigado = true) => ({ ...r, motorLigado, sensores: r.sensores.map((s) => (s.pid === 0x05 ? { ...s, valor: agua } : s)) });
+  assert.ok(texto(com(60)).includes(`\nmalha fechada, a sonda corrige a mistura\n${aviso}\n`)); // morno: a sonda já corrige, mas ainda é cedo
+  assert.deepEqual([70, 71].map((agua) => notaDoMotorFrio(com(agua)) !== ''), [true, false]);
+  assert.equal(notaDoMotorFrio(com(40, false)), ''); // só a chave ligada: não há mistura para julgar
+  assert.equal(notaDoMotorFrio({ ...r, sensores: [] }), ''); // sem a temperatura, não se inventa
+});
+
+test('leitura que esperou o motor esquentar: o texto diz de quanto a quanto, e se parou de subir', async () => {
+  const { r } = await ler('falhando');
+  const linha = (espera) => textoDaLeitura({ ...r, espera }, { n: 7, queixas: [] }, { fuso }).match(/^\*Antes de ler.*$/m)?.[0];
+  assert.equal(linha({ motivo: 'quente', de: 46, ate: 82, min: 14 }), '*Antes de ler, esperei o motor esquentar:* a água foi de 46°C a 82°C em 14 min');
+  assert.equal(linha({ motivo: 'parou de subir', de: 46, ate: 66, min: 22 }), '*Antes de ler, esperei o motor esquentar:* a água foi de 46°C a 66°C em 22 min e parou de subir');
+  assert.match(linha({ motivo: 'a pedido', de: 46, ate: 46, min: 0 }), /a água foi de 46°C a 46°C em menos de 1 min$/);
+  assert.equal(linha({ motivo: 'quente', de: null, ate: null, min: 1 }), undefined); // o carro não informa a temperatura
+  assert.equal(linha(undefined), undefined);
+});
+
+test('mesmo carro: acha a última leitura igual, traz o que já foi respondido e desfaz', async () => {
+  const casos = new Casos(memoria());
+  const nova = async (nome, hora) => casos.novaLeitura((await ler(nome, `2027-01-04T${hora}:00Z`)).r);
+  const a = await nova('falhando', '09:00');
+  casos.mudar(a.n, { apelido: 'Onix prata', queixas: ['Falhando'], combustivel: 'GNV', noGas: true, ano: '2009 ou 2010' });
+  assert.equal(casos.anteriorIgual(a), null);
+  const outro = await nova('antigo', '09:10');
+  assert.equal(casos.anteriorIgual(outro), null); // a central disse outra coisa: é outro carro
+
+  const b = await nova('falhando', '12:00'); // 3 horas depois
+  assert.equal(casos.anteriorIgual(b).n, a.n);
+  casos.juntar(b.n, a.n);
+  assert.deepEqual([b.apelido, b.queixas, b.combustivel, b.noGas, b.ano, b.mesmoCarro], ['Onix prata', ['Falhando'], 'GNV', null, '2009 ou 2010', 1]);
+  assert.match(textoDaLeitura(b.leitura, b, { fuso }), /^\*Carro:\* Chevrolet, ano-modelo 2013 · o mesmo da leitura 001$/m);
+  b.queixas.push('Sem força');
+  assert.deepEqual(a.queixas, ['Falhando']); // mudar uma não muda a outra
+  casos.separar(b.n);
+  assert.deepEqual([b.apelido, b.queixas, b.combustivel, b.ano, b.mesmoCarro], ['', [], null, '2011 em diante', null]);
+
+  casos.mudar(b.n, { apelido: 'Onix do pátio' });
+  casos.juntar(b.n, a.n);
+  assert.deepEqual([b.apelido, b.queixas], ['Onix do pátio', ['Falhando']]); // só completa o que falta
+  assert.equal(casos.anteriorIgual(await nova('falhando', '15:01')), null); // passou de 3 horas
+});
+
+test('mesmo carro sem identificação da central: oferece a anterior, e o texto não inventa a marca', async () => {
+  const casos = new Casos(memoria());
+  const nova = async (nome) => casos.novaLeitura((await ler(nome)).r);
+  const a = await nova('limpo');
+  await nova('falhando');
+  const b = await nova('limpo');
+  assert.equal(casos.anteriorIgual(b).n, a.n);
+  casos.juntar(b.n, a.n);
+  assert.match(textoDaLeitura(b.leitura, b, { fuso }), /^\*Carro:\* o mesmo da leitura 001$/m);
 });
 
 test('que carro é: o que a central disse, o que faltou e o número da peça', async () => {
@@ -111,7 +176,7 @@ test('lista que não chegou inteira sai como AUSENTE, nunca como "nenhuma"', asy
 
 test('quando não lê, o texto diz em que ponto parou', () => {
   const t = textoDaFalha({ etapa: 'carro-mudo', motivo: 'o adaptador não conseguiu falar com o carro', quando: '2027-01-04T12:30:00Z', ano: 'Até 2008', fuso, aparelho: 'SM-A546E' });
-  assert.equal(t, '*Não leu* · 04/01/2027 09:30\n*O que aconteceu:* o carro não respondeu\n*Ano do carro:* até 2008\nTécnico: aviso "o adaptador não conseguiu falar com o carro" · página ensaio 2 · SM-A546E');
+  assert.equal(t, '*Não leu* · 04/01/2027 09:30\n*O que aconteceu:* o carro não respondeu\n*Ano do carro:* até 2008\nTécnico: aviso "o adaptador não conseguiu falar com o carro" · página ensaio 3 · SM-A546E');
 });
 
 test('números como na oficina: vírgula, sinal e unidade', () => {

@@ -4,6 +4,7 @@ import { SIMULADO, grupoDoAno } from './texto.js';
 
 const CHAVE = 'oficina.ensaio';
 const MAXIMO = 150;
+const TRES_HORAS = 3 * 60 * 60e3;
 
 // Resultados possíveis de uma tentativa. 'cancelou' não conta como falha: a pessoa fechou a lista.
 export const RESULTADOS = {
@@ -13,6 +14,9 @@ export const RESULTADOS = {
   'nao-pareou': 'o celular não abriu o adaptador',
   caiu: 'caiu no meio da leitura',
 };
+
+// O que a central disse de si: dois carros iguais dão a mesma resposta, por isso a pessoa pode desfazer a junção.
+export const identidade = ({ central, carro }) => (central || carro ? [central, carro?.marca, carro?.ano].join('|') : null);
 
 export class Casos {
   constructor(guarda = globalThis.localStorage) {
@@ -39,7 +43,7 @@ export class Casos {
 
   novaLeitura(r, log = []) {
     const ano = grupoDoAno(r.carro?.ano); // já vem marcado quando a central informa; a oficina corrige se precisar
-    const caso = { n: this.d.proximo++, quando: r.quando, apelido: '', ano, combustivel: null, queixas: [], apagou: false, enviada: false, leitura: r, log };
+    const caso = { n: this.d.proximo++, quando: r.quando, apelido: '', ano, combustivel: null, noGas: null, queixas: [], apagou: false, enviada: false, mesmoCarro: null, leitura: r, log };
     this.d.leituras.unshift(caso);
     this.d.leituras.length = Math.min(this.d.leituras.length, MAXIMO);
     this.tentativa('leu', r.quando, caso.n, ano);
@@ -63,6 +67,30 @@ export class Casos {
     }
     this.gravar();
     return caso;
+  }
+
+  // A última leitura, até 3 horas antes, em que a central disse a mesma coisa (ou, como nesta, não disse nada).
+  anteriorIgual(caso) {
+    const id = identidade(caso.leitura);
+    return this.d.leituras.find((c) => c.n < caso.n && Date.parse(caso.quando) - Date.parse(c.quando) <= TRES_HORAS && identidade(c.leitura) === id) ?? null;
+  }
+
+  // Releitura do mesmo carro: o que a oficina já respondeu na outra completa o que falta nesta, e pode ser mudado.
+  // Se estava no gás, não vem: é o que costuma mudar de uma leitura para a outra.
+  juntar(n, anterior) {
+    const este = this.achar(n);
+    const outro = this.achar(anterior);
+    return this.mudar(n, {
+      mesmoCarro: anterior,
+      apelido: este.apelido || outro.apelido,
+      queixas: [...(este.queixas.length ? este.queixas : outro.queixas)],
+      combustivel: este.combustivel ?? outro.combustivel,
+      ano: outro.ano ?? este.ano,
+    });
+  }
+
+  separar(n) {
+    return this.mudar(n, { mesmoCarro: null, apelido: '', queixas: [], combustivel: null, noGas: null, ano: grupoDoAno(this.achar(n).leitura.carro?.ano) });
   }
 
   achar(n) {

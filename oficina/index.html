@@ -85,6 +85,21 @@
       <p id="passo-apoio" class="apoio centro">Não desligue a ignição.</p>
     </section>
 
+    <section id="tela-esquentando" class="tela" hidden>
+      <div id="termometro" class="disco anel" role="progressbar" aria-valuemin="0" aria-valuemax="80" aria-valuenow="0" aria-label="Temperatura da água, até 80 graus">
+        <span id="temperatura" class="disco-palavra">…</span>
+        <span class="disco-apoio">até 80°C</span>
+      </div>
+      <p id="espera-titulo" class="passo" role="status">Esperando o motor esquentar</p>
+      <p class="apoio centro">Deixe o motor ligado, em lugar aberto, com esta tela na frente. A leitura começa sozinha.</p>
+      <p id="espera-tempo" class="apoio centro"></p>
+      <p id="espera-apaga" class="recado" hidden>Este celular vai apagar a tela sozinho. Toque nela de vez em quando.</p>
+      <div class="fila">
+        <button id="bt-ler-agora" class="leve" type="button">Ler agora</button>
+        <button id="bt-parar" class="leve" type="button">Parar</button>
+      </div>
+    </section>
+
     <section id="tela-falhou" class="tela" hidden>
       <div class="veredito aviso">
         <h2 id="falhou-titulo"></h2>
@@ -110,11 +125,21 @@
       <div id="falhas" class="falhas"></div>
       <p id="proximo" class="proximo"></p>
 
+      <div id="frio" class="bloco" hidden>
+        <h2 id="frio-titulo"></h2>
+        <p class="apoio">Com ele quente, dá para julgar também a mistura e as sondas.</p>
+        <button id="bt-esquentar" class="contorno largo" type="button">Esperar esquentar e ler de novo</button>
+      </div>
+
       <div class="bloco anotar">
         <p>Anote na ordem de serviço: <b>leitura <span id="anotar-numero"></span></b></p>
         <div id="carro" class="carro" hidden>
           <p id="carro-nome"></p>
           <p class="apoio">É o que diz a central. Se não bate com o carro, ela pode ter vindo de outro.</p>
+        </div>
+        <div id="mesmo" class="mesmo" hidden>
+          <button id="bt-mesmo" class="opcao" type="button" aria-pressed="false"></button>
+          <p id="mesmo-apoio" class="apoio"></p>
         </div>
         <label for="apelido">Apelido do carro <small>fica só neste celular</small></label>
         <input id="apelido" type="text" maxlength="40" autocomplete="off" placeholder="Gol prata">
