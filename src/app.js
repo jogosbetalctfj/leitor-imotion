@@ -3,7 +3,7 @@ import { ELM } from './elm.js';
 import { TransporteSerial, temSerial } from './transporte.js';
 import { TransporteDemo } from './demo-carro.js';
 import { PASSOS, PASSOS_TESTE, criarAoVivo, lerTudo, paraCSV, testarSoAdaptador } from './leitura.js';
-import { criarAoVivoBlocos, csvAoVivo, fonteAoVivo, linhasAoVivo } from './gravacao.js';
+import { blocosDoAoVivo, criarAoVivoBlocos, csvAoVivo, fonteAoVivo, linhasAoVivo } from './gravacao.js';
 import { criarAoVivoCambio } from './escuta.js';
 import { cambioRespondeu, codigosLidos, memoriaCambio, pistas, textoRelatorio } from './relatorio.js';
 import { fingidos } from './adaptador.js';
@@ -35,6 +35,13 @@ const DEMOS = {
     cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '02', pausaK: 300, sessaoK: true, motorK: false, motorTP20: false,
     cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
   },
+  // v7: o câmbio que respondeu na v6 (22/12/2026): calado no 02 e no 18, responde no 1A. Falhas só por outro formato
+  // da norma (18 00 FF 00 é HIPÓTESE: o real recusou 18 02 FF 00 com 7F 18 12). 12 blocos com os tipos de campo
+  // reais (letras, °C, bar, A, números) e valores inventados que mudam com a alavanca.
+  marelli: {
+    cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '1A', falhasK: '1800FF00', blocosK: 'marelli', motorK: false,
+    motorTP20: false, cambioOBD: false, redeCalada: true, tensaoMv: 12200, falhasMotor: [],
+  },
   // v6, HIPÓTESE: o câmbio responde num endereço da faixa 18 a 1F e se revela à pergunta para todos (C1 33 F1)
   funcional: {
     cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '1C', funcionalK: true, motorK: false, motorTP20: false,
@@ -53,6 +60,7 @@ let elm = null;
 let resultado = null;
 let vivo = null;
 let vivoCambio = null;
+let blocosDigitados = null; // v7: a lista de blocos que a pessoa digitou para o ao vivo (null = a do site)
 let ocupado = false;
 let telaAcesa = null;
 const logLinhas = [];
@@ -102,6 +110,13 @@ function atualizarBotoes() {
   $('bt-marcar').disabled = !rodandoCambio;
   $('bt-csv-cambio').disabled = rodandoCambio || !vivoCambio?.mudancas?.length;
   $('fonte-cambio').textContent = !resultado ? '' : fonte.tipo ? `Caminho: ${fonte.texto}.` : `Indisponível: ${fonte.motivo}.`;
+  // v7: a lista de blocos do ao vivo (o site sugere; a pessoa pode trocar)
+  const porBlocos = fonte.tipo === 'tp20' || fonte.tipo === 'linhaK';
+  const lista = $('blocos-escolhidos');
+  $('escolha-blocos').hidden = !porBlocos;
+  lista.disabled = rodandoCambio;
+  if (porBlocos && !blocosDigitados && document.activeElement !== lista) lista.value = fonte.blocos.join(', ');
+  if (porBlocos) $('blocos-existem').textContent = `Responderam no "Ler tudo": ${fonte.disponiveis.join(', ')}.`;
   for (const id of ['bt-copiar', 'bt-baixar', 'bt-json']) $(id).disabled = !resultado;
   $('bt-csv').disabled = !vivo?.amostras.length || rodandoMotor;
   for (const id of ['bt-conectar', 'bt-todos', 'bt-demo']) $(id).disabled = ocupado || rodando;
@@ -169,7 +184,8 @@ function bloco(rotulo, grande, pequeno, alerta = false) {
   return d;
 }
 
-const campo = (c) => ('valor' in c ? `${num(c.valor, 2)} ${c.un}` : `tipo ${hex2(c.tipo)} (a=${c.a}, b=${c.b})`);
+const campo = (c) =>
+  'valor' in c ? `${num(c.valor, 2)}${c.un ? ` ${c.un}` : ''}` : 'texto' in c ? c.texto : `tipo ${hex2(c.tipo)} (a=${c.a}, b=${c.b})`;
 
 // v4: resultado do teste rápido do adaptador (fica ou devolve).
 function mostrarTesteAdaptador(r) {
@@ -379,6 +395,7 @@ async function lerTudoUI() {
   estado('Lendo…', '', 'estado-leitura');
   try {
     // v5: na demonstração o módulo inventado não larga a sessão, então a espera da linha K (6 s no carro) é curta
+    blocosDigitados = null; // leitura nova, blocos novos: volta a sugestão do site
     resultado = await lerTudo(elm, { demo: transporte.demo, esperaK: transporte.demo ? 300 : 6000, aoPasso: (_i, _p, r) => desenharPassos(r.passos) });
     resultado.logAte = elm.log.length;
     mostrarResultado(resultado);
@@ -487,14 +504,20 @@ async function alternarCambio() {
   $('blocos-vivo').hidden = !porBlocos;
   $('mostradores-cambio').hidden = porBlocos;
   $('mudancas').replaceChildren();
+  let aviso = '';
   if (porBlocos) {
+    // v7: os blocos digitados (só os que existem); vazio = a escolha automática do site
+    const { blocos, foraDaLista } = blocosDoAoVivo(fonte, $('blocos-escolhidos').value);
+    fonte.blocos = blocos;
+    if (foraDaLista.length) aviso = ` Ficaram de fora (não responderam no "Ler tudo"): ${foraDaLista.join(', ')}.`;
+    $('blocos-escolhidos').value = blocos.join(', ');
     const atual = new Map();
     vivoCambio = criarAoVivoBlocos(elm, fonte, {
       aoAmostra: (a) => {
         atual.set(a.bloco, a.texto);
         mostrarBlocos(atual);
         mostrarMudancas(vivoCambio.mudancas);
-        estado(`Lendo os blocos do câmbio (${fonte.tipo === 'tp20' ? 'TP2.0' : 'linha K'})…`, 'ok', 'estado-cambio');
+        estado(`Lendo os blocos ${fonte.blocos.join(', ')} do câmbio (${fonte.tipo === 'tp20' ? 'TP2.0' : 'linha K'})…${aviso}`, 'ok', 'estado-cambio');
       },
     });
     estado(fonte.tipo === 'tp20' ? 'Abrindo o canal com o câmbio…' : 'Chamando o câmbio pela linha K (leva uns 3 s)…', '', 'estado-cambio');
@@ -546,6 +569,10 @@ $('bt-marcar').onclick = () => {
 };
 $('bt-csv-cambio').onclick = () => baixar(`cambio-ao-vivo-${carimbo()}.csv`, `\uFEFF${csvAoVivo(vivoCambio.mudancas)}`, 'text/csv;charset=utf-8');
 $('bt-vivo').onclick = alternarVivo;
+$('blocos-escolhidos').oninput = (e) => {
+  blocosDigitados = e.target.value.trim() ? e.target.value : null;
+};
+$('blocos-escolhidos').onblur = atualizarBotoes;
 $('bt-cambio').onclick = alternarCambio;
 $('bt-csv').onclick = () => baixar(`ao-vivo-${carimbo()}.csv`, `\uFEFF${paraCSV(vivo.amostras)}`, 'text/csv;charset=utf-8');
 $('bt-copiar').onclick = copiar;
@@ -578,11 +605,17 @@ if (['1', ...Object.keys(DEMOS)].includes(params.get('demo'))) {
   // depois do início, como o adaptador novo viu na v4)
   // v6: demo=pausa (o câmbio só responde com pausa depois do início) e demo=funcional (responde no 1C e se revela
   // à pergunta para todos); demo=calado passa pela busca inteira e nada responde
+  // v7: demo=marelli (o câmbio da v6: responde no 1A, falhas só por outro formato, 12 blocos com os tipos reais);
+  // blocos=2,7,8 já digita a lista do ao vivo do câmbio
   conectar('demo')
     .then(() => (params.get('teste') === '1' ? testarAdaptadorUI() : params.get('auto') === '1' ? lerTudoUI() : null))
     .then(async () => {
       if (!resultado?.protocolo?.ok || resultado.soAdaptador) return;
       if (params.get('cambio') === '1') {
+        if (params.get('blocos')) {
+          $('blocos-escolhidos').value = params.get('blocos');
+          blocosDigitados = params.get('blocos');
+        }
         const fim = alternarCambio();
         if (params.get('marcar') === '1') setTimeout(() => $('bt-marcar').click(), 3000);
         setTimeout(() => vivoCambio?.parar(), 9000);

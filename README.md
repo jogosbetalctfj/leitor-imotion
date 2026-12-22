@@ -47,6 +47,19 @@ Os passos que dependem de um comando fingido são pulados, com o motivo escrito.
 
 O botão **Marcar** põe na linha do tempo o momento em que aparece "Falha no sistema" no painel. A linha do tempo vai para o relatório e para uma planilha (CSV). Só pedidos de leitura: sessão padrão (10 89), identificação (1A 9B) e blocos (21 xx), os mesmos do "Ler tudo".
 
+## Versão 7: memória de falhas, blocos com unidade e o ao vivo escolhido
+
+No teste real da versão 6 (22/12/2026, 20:40 UTC) o câmbio respondeu no endereço 1A (o da faixa de câmbio da SAE J2178), depois da pausa. Ele se identificou como Magneti Marelli 0C3 927 735 D ("MARELLI C348V SQ200"), abriu a sessão 10 89 e deu os 12 blocos de medição. Só a memória de falhas não veio: o pedido da VW (18 02 FF 00) foi recusado com 7F 18 12 ("formato não suportado"). A versão 7 muda quatro coisas, todas só de leitura:
+
+| O quê | Como |
+|---|---|
+| Memória de falhas | Se o 18 02 FF 00 for recusado, tenta os outros pedidos de LEITURA da norma ISO 14230-3, um por vez, e para no 1º que responder: 18 02 00 00, 18 00 FF 00, 18 00 00 00, 17 FF 00, 17 00 00 e 13. Se nenhum responder, a memória fica AUSENTE e o relatório diz qual foi a recusa de cada um. Apagar falhas (14) continua barrado na trava. |
+| Blocos com unidade | Fórmulas da tabela pública de valores de medição da VW (a mesma do kw1281test): 0x0E vira bar, 0x18 vira A, 0x05 vira °C, 0x11 vira duas letras, 0x30 e 0x63 viram números. O que cada campo mede continua AUSENTE (sem o arquivo de rótulos da VW). O 0x25 segue sem fórmula. |
+| Mais blocos | Lê do bloco 1 até o 64 e para depois de 4 sem resposta seguidos (a v6 parava no 12). |
+| Ao vivo escolhido | Até 6 blocos. O site sugere 4 com unidade física e 2 com letras (alavanca e marcha); a pessoa pode digitar outros. Só valem os blocos que responderam no "Ler tudo". |
+
+A 1ª tentativa agora chama o 02, o 1A e o 18, nessa ordem, ainda sem a pausa. Se o câmbio responder no 1A logo de cara, a busca em rodadas nem começa (e fica sabido que a pausa não era necessária). Também mudou: no modo 09 pela linha K, um texto com pedaço faltando (chassi, calibração, nome do módulo) vira AUSENTE, como já era no CAN. Demonstração (dados inventados, hipótese): `?demo=marelli` (o câmbio da v6, com as falhas aceitas no 18 00 FF 00). `&blocos=2,7,8` digita a lista do ao vivo.
+
 ## Versão 6: pausa depois do início, pergunta para todos e a faixa 18 a 1F
 
 No teste real da versão 5 (22/12/2026, 19:50 UTC), o câmbio aceitou o início de novo, até o fim (conferência ATKW1 completa), e ficou calado aos 4 pedidos: 3E e 1A 9B, com 02 e com 18 no cabeçalho. Todos saíram logo depois do início. A versão 6 faz o mesmo e, se nada responder, uma busca em até 4 rodadas. Cada rodada fecha a conversa (ATPC), espera 6 s para o módulo largar, faz o início sozinho (ATSI, com a conferência ligada) e espera 0,5 s antes do 1º pedido, como o kw1281test faz (300 ms) "em hardware real". Para na 1ª resposta, positiva ou recusa:

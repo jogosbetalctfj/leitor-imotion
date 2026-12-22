@@ -17,7 +17,7 @@
       </svg>
       <div>
         <h1>Leitor I-Motion</h1>
-        <p>Câmbio automatizado ASG · ELM327 Bluetooth · <b>versão 6</b></p>
+        <p>Câmbio automatizado ASG · ELM327 Bluetooth · <b>versão 7</b></p>
       </div>
     </div>
     <span class="selo">SÓ LEITURA</span>
@@ -74,6 +74,12 @@
       <h2><span class="num">4</span> Câmbio ao vivo</h2>
       <p class="nota">Liberado depois do "Ler tudo". O site usa o caminho que funcionou: <b>a rede</b> (escuta o que o câmbio manda ao painel, sem pedir nada) ou <b>o diagnóstico</b> (lê em ciclo os blocos de medição do câmbio, por TP2.0 ou linha K). Só leitura nos dois.</p>
       <p id="fonte-cambio" class="nota fonte"></p>
+      <div id="escolha-blocos" class="escolha-blocos" hidden>
+        <label for="blocos-escolhidos">Blocos que o ao vivo lê (até 6)</label>
+        <input id="blocos-escolhidos" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="ex.: 5, 7, 8, 10">
+        <p class="nota">O site já sugere os que têm unidade (bar, A, °C) e as letras da alavanca. Para trocar, digite os números separados por vírgula. Menos blocos = cada um atualiza mais rápido.</p>
+        <p id="blocos-existem" class="nota"></p>
+      </div>
       <ol class="lista">
         <li><b>Motor ligado</b>, freio de mão puxado e <b>pé firme no freio</b>. Não acelere.</li>
         <li>Aperte <b>Começar</b>.</li>

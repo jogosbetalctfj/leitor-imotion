@@ -177,23 +177,74 @@ export const ascii = (b) => String.fromCharCode(...Array.from(b).filter((c) => c
 export function lerTextoModo9(lista, can = true) {
   if (!lista?.length) return null;
   if (can) return lista[0].incompleta ? null : ascii(lista[0].slice(3)) || null;
-  const pedacos = lista.filter((m) => m[0] === 0x49).sort((x, y) => x[2] - y[2]);
-  return ascii(pedacos.flatMap((m) => m.slice(3))) || null;
+  const { pedacos, inteiro } = pedacosModo9K(lista);
+  return inteiro ? ascii(pedacos.flatMap((m) => m.slice(3))) || null : null;
+}
+
+// v7: na linha K (sem CAN) o texto do modo 09 vem em pedaços numerados (49 pid n + 4 bytes). Só vale inteiro com
+// todos os pedaços, em sequência 1..N, sem buraco nem repetido: 5 no 09 02 (chassi) e no 09 0A (nome do módulo),
+// múltiplo de 4 no 09 04 (calibração). Faltou pedaço = AUSENTE, como no CAN (achado do fio da oficina, 22/12).
+const PEDACOS_MODO9 = { 0x02: (n) => n === 5, 0x0a: (n) => n === 5, 0x04: (n) => n % 4 === 0 };
+function pedacosModo9K(lista) {
+  const pedacos = lista.filter((m) => m[0] === 0x49 && m.length > 3).sort((x, y) => x[2] - y[2]);
+  const pid = pedacos[0]?.[1];
+  const emSequencia = pedacos.every((m, i) => m[1] === pid && m[2] === i + 1);
+  const total = (PEDACOS_MODO9[pid] ?? (() => true))(pedacos.length);
+  return { pedacos, inteiro: pedacos.length > 0 && emSequencia && total };
 }
 
 // O que chegou de uma resposta do modo 09 cortada (null se veio inteira), para o relatório mostrar.
 export function pedacoModo9(lista, can = true) {
-  const m = lista?.[0];
-  return can && m?.incompleta ? ascii(m.slice(3)) : null;
+  if (!lista?.length) return null;
+  if (can) return lista[0]?.incompleta ? ascii(lista[0].slice(3)) : null;
+  const { pedacos, inteiro } = pedacosModo9K(lista);
+  return !inteiro && pedacos.length ? ascii(pedacos.flatMap((m) => m.slice(3))) : null;
 }
 
 // KWP2000 da VW: blocos de medição (61), falhas (58), recusas (7F).
+// Cada campo de bloco = tipo, a, b. v7: fórmulas da tabela pública de valores de medição da VW
+// (blafusel.de/obd/obd2_kw1281.html#7, a mesma do kw1281test em Blocks/SensorValue.cs, licença MIT).
+// A fórmula dá a unidade; o que cada campo mede (o rótulo) continua AUSENTE sem o arquivo da VW.
+const s16 = (a, b) => (((a << 8) | b) >= 0x8000 ? ((a << 8) | b) - 0x10000 : (a << 8) | b);
 const FORMULAS = {
   0x01: [(a, b) => 0.2 * a * b, 'rpm'],
+  0x02: [(a, b) => 0.002 * a * b, '%'],
+  0x03: [(a, b) => 0.002 * a * b, '°'],
   0x05: [(a, b) => a * (b - 100) * 0.1, '°C'],
   0x06: [(a, b) => 0.001 * a * b, 'V'],
   0x07: [(a, b) => 0.01 * a * b, 'km/h'],
+  0x08: [(a, b) => 0.1 * a * b, ''],
+  0x0c: [(a, b) => 0.001 * a * b, 'Ω'],
+  0x0d: [(a, b) => (b - 127) * 0.001 * a, 'mm'],
+  0x0e: [(a, b) => 0.005 * a * b, 'bar'],
+  0x0f: [(a, b) => 0.01 * a * b, 'ms'],
+  0x12: [(a, b) => 0.04 * a * b, 'mbar'],
+  0x13: [(a, b) => 0.01 * a * b, 'l'],
+  0x14: [(a, b) => (a * (b - 128)) / 128, '%'],
   0x15: [(a, b) => 0.001 * a * b, 'V'],
+  0x16: [(a, b) => 0.001 * a * b, 'ms'],
+  0x17: [(a, b) => (b / 256) * a, '%'],
+  0x18: [(a, b) => 0.001 * a * b, 'A'],
+  0x1a: [(a, b) => b - a, '°C'],
+  0x1c: [(a, b) => b - a, ''],
+  0x21: [(a, b) => (a === 0 ? 100 * b : (100 * b) / a), '%'],
+  0x23: [(a, b) => 0.01 * a * b, 'l/h'],
+  0x24: [(a, b) => a * 2560 + b * 10, 'km'],
+  0x30: [(a, b) => b + a * 255, ''],
+  0x36: [(a, b) => a * 256 + b, ''],
+  0x37: [(a, b) => (a * b) / 200, 's'],
+  0x40: [(a, b) => a + b, 'Ω'],
+  0x41: [(a, b) => 0.01 * a * (b - 127), 'mm'],
+  0x45: [(a, b) => s16(a, b) * 0.3255, 'bar'],
+  0x53: [(a, b) => s16(a, b) * 0.01, 'bar'],
+  0x63: [(a, b) => s16(a, b), ''],
+  0x64: [(a, b) => a * b * 0.1, 'bar'],
+  0xaf: [(a, b) => a * b * 0.005, 'bar'],
+};
+// Campos que são texto: 0x11 = duas letras (a e b em ASCII), como as da alavanca e da marcha no câmbio Marelli.
+const letra = (x) => (x >= 0x20 && x < 0x7f ? String.fromCharCode(x) : '?');
+const TEXTOS = {
+  0x11: (a, b) => `"${`${letra(a)}${letra(b)}`.trim()}"`,
 };
 
 export function lerBlocoKWP(msg) {
@@ -202,15 +253,27 @@ export function lerBlocoKWP(msg) {
   for (let i = 2; i + 2 < msg.length; i += 3) {
     const [tipo, a, b] = [msg[i], msg[i + 1], msg[i + 2]];
     const f = FORMULAS[tipo];
-    campos.push(f ? { tipo, a, b, valor: arred(f[0](a, b)), un: f[1] } : { tipo, a, b });
+    const tx = TEXTOS[tipo];
+    if (f) campos.push({ tipo, a, b, valor: arred(f[0](a, b)), un: f[1] });
+    else if (tx) campos.push({ tipo, a, b, texto: tx(a, b) });
+    else campos.push({ tipo, a, b });
   }
   return { bloco: msg[1], campos };
 }
 
+// Falhas em KWP2000: 58 (por status, serviço 18) e 57 (estado, serviço 17) = quantidade e, para cada uma,
+// 2 bytes do código + 1 de status. 53 (serviço 13): o tamanho diz se vem status (3 bytes) ou não (2).
 export function lerDTCsKWP(msg) {
-  if (msg?.[0] !== 0x58) return [];
+  if (![0x58, 0x57, 0x53].includes(msg?.[0])) return [];
+  const resto = msg.length - 2;
+  const passo = msg[0] === 0x53 && msg[1] * 3 !== resto && msg[1] * 2 === resto ? 2 : 3;
   const lista = [];
-  for (let i = 2; i + 2 < msg.length; i += 3) {
+  for (let i = 2; i + passo - 1 < msg.length; i += passo) {
+    if (passo === 2) {
+      const v2 = (msg[i] << 8) | msg[i + 1];
+      lista.push({ bytes: hexBytes([msg[i], msg[i + 1]]), status: 'AUSENTE', sae: codigoDTC(msg[i], msg[i + 1]), vag: v2 >= 16384 ? v2 : null, vagP: vagParaP(v2) });
+      continue;
+    }
     const v = (msg[i] << 8) | msg[i + 1];
     lista.push({
       bytes: hexBytes([msg[i], msg[i + 1]]),

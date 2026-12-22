@@ -139,6 +139,12 @@ export function pistas(r) {
       p.push(`O câmbio acorda no endereço ${k.alvo} e só responde aos pedidos no endereço ${k.cabecalho}${faixa}. O kw1281test documenta o mesmo na injeção EDC16 (01 → 10) e no ABS MK60 (03 → 28).`);
     }
     if (!k.sessao) p.push('O câmbio não abriu a sessão de diagnóstico (nem 10 89 nem 10 81): falhas e blocos podem ter ficado de fora. O log mostra a resposta.');
+    // v7: respondeu, mas a memória de falhas não veio por nenhum dos pedidos de leitura
+    const pedFalhas = (k.recusas ?? []).filter((x) => /^1[378]/.test(x.pedido.replace(/\s/g, '')));
+    if (!k.falhas && pedFalhas.length) {
+      const como = pedFalhas.map((x) => `${x.pedido} → ${x.resposta}`).join('; ');
+      p.push(`O câmbio respondeu, mas a memória de falhas ficou AUSENTE: ${pedFalhas.length} pedido(s) de leitura sem resposta positiva (${como}). INFERÊNCIA: ele usa um pedido de falhas do fabricante, fora da norma; o próximo passo é ver o scanner da oficina fazer (escuta com cabo Y).`);
+    }
   } else if (soInicioK(r)) {
     const c = k.conferencia;
     const b = k.busca;
@@ -219,7 +225,9 @@ function linhaFalha(codigo, extra = '') {
 }
 
 function campoBloco(c) {
-  return 'valor' in c ? `${num(c.valor)} ${c.un}` : `tipo ${hex2(c.tipo)} (a=${c.a} b=${c.b}, sem fórmula confirmada)`;
+  if ('valor' in c) return `${num(c.valor)}${c.un ? ` ${c.un}` : ''}`;
+  if ('texto' in c) return c.texto;
+  return `tipo ${hex2(c.tipo)} (a=${c.a} b=${c.b}, sem fórmula confirmada)`;
 }
 
 export function textoRelatorio(r, log = []) {
@@ -360,7 +368,7 @@ export function textoRelatorio(r, log = []) {
     t(`- identificação: ${k.identificacao ?? 'AUSENTE'}`);
     if (k.cabecalho) t(`- sessão: ${k.sessao ?? 'AUSENTE'}`);
     if (k.falhas) {
-      t(`- falhas: ${k.falhas.quantidade}`);
+      t(`- falhas: ${k.falhas.quantidade}${k.falhas.pedido && k.falhas.pedido !== '18 02 FF 00' ? ` (lidas pelo pedido ${k.falhas.pedido})` : ''}`);
       for (const f of k.falhas.lista) {
         const vag = f.vag ? ` · VAG ${f.vag}${f.vagP ? ` → ${f.vagP}` : ''} (a conferir)` : '';
         t(`  - ${linhaFalha(f.sae, ` (bytes ${f.bytes}, status ${f.status}${vag})`)}`);

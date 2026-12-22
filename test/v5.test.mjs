@@ -44,7 +44,7 @@ test('carro real: o câmbio acorda em 02 e responde no 18; lê identificação, 
   assert.equal(k.sessao, '50 89');
   assert.equal(k.falhas.quantidade, 1);
   assert.ok(k.blocos.length >= 2, `${k.blocos.length} bloco(s)`);
-  assert.deepEqual(k.sondas.map((x) => `${x.pedido}@${x.cabecalho}`), ['3E@02', '3E@18'], 'para no 1º endereço que responde');
+  assert.deepEqual(k.sondas.map((x) => `${x.pedido}@${x.cabecalho}`), ['3E@02', '3E@1A', '3E@18'], 'para no 1º endereço que responde (v7: o 1A, onde o câmbio real respondeu, vem antes do 18)');
   assert.equal(r.passos[8].estado, 'ok');
   assert.match(r.passos[8].detalhe, /câmbio respondeu no endereço 18/);
   const e = enviados(elm);
@@ -62,7 +62,7 @@ test('câmbio calado depois do início: pista certa, sem dizer que ninguém resp
   assert.equal(k.iniciou, true);
   assert.equal(k.cabecalho, null);
   assert.equal(k.identificacao, null);
-  assert.deepEqual(k.sondas.map((x) => `${x.pedido}@${x.cabecalho}`), ['3E@02', '3E@18', '1A 9B@02', '1A 9B@18']);
+  assert.deepEqual(k.sondas.map((x) => `${x.pedido}@${x.cabecalho}`), ['3E@02', '3E@1A', '3E@18', '1A 9B@02', '1A 9B@1A', '1A 9B@18']);
   assert.equal(k.conferencia.resultado, 'completo');
   assert.deepEqual(k.tentativas.map((x) => x.baud), [10400], 'com palavras-chave a 10400, não tenta 9600');
   assert.equal(r.passos[8].estado, 'alerta');

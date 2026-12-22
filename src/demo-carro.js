@@ -32,6 +32,34 @@
 import { hex2 } from './protocolo.js';
 
 const bytesDe = (s) => Array.from(s, (c) => c.charCodeAt(0));
+
+// v7: os 12 blocos com os TIPOS de campo que o câmbio Magneti Marelli do Voyage mostrou na v6 (22/12/2026):
+// letras (0x11), °C (0x05), bar (0x0E), A (0x18), números (0x30 e 0x63) e o 0x25 de fórmula desconhecida.
+// Os VALORES são inventados; letras, correntes e pressão mudam com a alavanca (N, A, N, R).
+function blocoMarelli(n, v) {
+  const L = (t) => [0x11, t.charCodeAt(0), t.charCodeAt(1)];
+  const X = (b = 0) => [0x25, 0x00, b];
+  const s16 = (x) => [0x63, ((x + 0x10000) >> 8) & 0xff, (x + 0x10000) & 0xff];
+  const n30 = (x) => [0x30, Math.floor(x / 255), x % 255];
+  const anda = v.marcha !== 0;
+  const alavanca = { 5: 'A ', 6: ' N', 7: ' R' }[v.alavanca] ?? ' N';
+  const marcha = { 0: 'N4', 1: ' 1', 7: ' R' }[v.marcha] ?? 'N4';
+  const blocos = {
+    1: [X(), X(), X(), X()],
+    2: [L(' 0'), L(alavanca), X(), X()],
+    3: [L(marcha), [0x25, 0x03, 0x17], X(0x31), X()],
+    4: [L(anda ? ' U' : ' X'), L(marcha), L(' 1'), X()],
+    5: [[0x07, 0x64, 0x00], [0x01, 0xc8, Math.round(v.rpm / 40)], L(' 1'), L(anda ? ' U' : ' X')],
+    6: [L(' 1'), X(0x34), L(marcha), L(' 1')],
+    7: [L(' 0'), [0x05, 0x0a, 100 + Math.min(60, Math.round(v.temp * 0.4))], [0x0e, 0xc8, anda ? 49 : 52], X()],
+    8: [[0x18, 0x0a, anda ? 85 : 0], [0x18, 0x0a, 0], [0x18, 0x0a, anda ? 30 : 0], [0x18, 0x0a, 40]],
+    9: [[0x18, 0x0a, 18], [0x18, 0x0a, 18], [0x18, 0x0a, 18], [0x18, 0x0a, 18]],
+    10: [s16(anda ? 1490 : 1555), n30(190), n30(anda ? 560 : 600), n30(anda ? 560 : 600)],
+    11: [s16(-1640), n30(190), s16(anda ? -380 : -490), [0x05, 0x0a, 100 + Math.min(60, Math.round(v.temp * 0.4))]],
+    12: [n30(300), n30(280), n30(540), n30(840)],
+  };
+  return blocos[n] ?? null;
+}
 const deHex = (s) => s.match(/../g).map((x) => parseInt(x, 16));
 
 export class TransporteDemo {
@@ -40,11 +68,13 @@ export class TransporteDemo {
     corta = [], falhasMotor = [[0x07, 0x00]], semRedeCambio = false,
     redeCalada = false, motorTP20 = true, kbK = [0xef, 0x8f], cabecalhoK = '02', sessaoK = false, inicioIncompletoK = false,
     tensaoMv = null, motorParado = false, pausaK = 0, funcionalK = false, exigeSessaoK = false,
-    semSIK = false, siErroK = false,
+    semSIK = false, siErroK = false, falhasK = '1802FF00', blocosK = null,
   } = {}) {
     this.semRedeCambio = semRedeCambio;
     Object.assign(this, { redeCalada, motorTP20, kbK, cabecalhoK, sessaoK, inicioIncompletoK, tensaoMv, motorParado });
     Object.assign(this, { pausaK, funcionalK, exigeSessaoK, semSIK, siErroK });
+    // v7: o único pedido de falhas que o módulo aceita (os outros de leitura dão 7F xx 12) e o jeito dos blocos
+    Object.assign(this, { falhasK, blocosK });
     this.cambioOBD = cambioOBD;
     this.corta = new Set(corta);
     this.falhasMotor = falhasMotor;
@@ -358,9 +388,14 @@ export class TransporteDemo {
       const txt = modulo === 0x01 ? 'DEMO-000-001 MOTOR DEMO    H00 0000' : 'DEMO-000-000 CAMBIO DEMO   H00 0000';
       return [0x5a, 0x9b, ...bytesDe(txt), 0x00, 0x00];
     }
-    if (chave === '1802FF00') return [0x58, 0x01, 0x17, 0x5f, 0x24];
+    // v7: falhas só pelo formato que este módulo aceita; resposta positiva = serviço + 0x40 (58, 57 ou 53)
+    if ([0x18, 0x17, 0x13].includes(k[0])) return chave === this.falhasK ? [k[0] + 0x40, 0x01, 0x17, 0x5f, 0x24] : [0x7f, k[0], 0x12];
     // blocos com valores que mudam (inventados): rotação segue o motor; o 1º campo do 002 segue a alavanca
     const v = this._vivo();
+    if (k[0] === 0x21 && k.length === 2 && this.blocosK === 'marelli') {
+      const campos = blocoMarelli(k[1], v);
+      return campos ? [0x61, k[1], ...campos.flat()] : [0x7f, 0x21, 0x31];
+    }
     if (chave === '2101') return [0x61, 0x01, 0x01, 0xc8, Math.round(v.rpm / 40), 0x05, 0x0a, 0x96, 0x06, 0x64, 0x8b, 0x07, 0x64, 0x00];
     if (chave === '2102') return [0x61, 0x02, 0x10, 0x01, v.alavanca, 0x25, 0x00, 0x02, 0x14, 0x80, 0x90, 0x08, 0x0a, 0x01];
     if (k[0] === 0x21) return [0x7f, 0x21, 0x31];

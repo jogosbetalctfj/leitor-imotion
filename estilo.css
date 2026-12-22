@@ -116,4 +116,11 @@ footer a { color: var(--marca); }
 .bloco-vivo { border: 1px solid var(--linha); border-radius: 12px; padding: 8px 10px; display: grid; gap: 2px; }
 .bloco-vivo .rotulo { font-size: .75rem; color: var(--suave); }
 .bloco-vivo .campos { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* v7: a lista de blocos do ao vivo */
+.escolha-blocos { display: grid; gap: 4px; margin: 8px 0 10px; }
+.escolha-blocos label { font-weight: 600; font-size: .9rem; }
+.escolha-blocos input { font: inherit; font-size: 1rem; padding: 10px 12px; border: 1px solid var(--linha); border-radius: 10px; background: var(--cartao); color: var(--tinta); width: 100%; box-sizing: border-box; font-variant-numeric: tabular-nums; }
+.escolha-blocos input:focus { outline: 2px solid var(--marca); outline-offset: 1px; }
+.escolha-blocos input:disabled { opacity: .6; }
+.escolha-blocos .nota { margin: 0; }
 .linha-tempo li.marca { background: #fff4d6; border-radius: 6px; font-weight: 700; color: #5c3700; }

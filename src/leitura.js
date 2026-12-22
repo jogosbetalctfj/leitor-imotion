@@ -13,7 +13,7 @@ import { comprovado, cumpre, fingidos, testarAdaptador } from './adaptador.js';
 // v4: teste rápido do adaptador (para quem acabou de comprar um) e câmbio ao vivo pelo diagnóstico (gravacao.js).
 // v5: linha K como no carro real de 22/12/2026 (o câmbio aceitou o início em 02 e ficou calado ao 1º pedido):
 // procura o endereço do cabeçalho (02 e 18), abre a sessão (10 89 ou 10 81) e confere o fim do início (ATKW1).
-export const VERSAO = '6';
+export const VERSAO = '7';
 
 export const PASSOS = [
   'Adaptador',
@@ -206,8 +206,11 @@ const espacar = (cmd) => cmd.match(/../g).join(' ');
 // (motor 10, câmbio 18, freios 28). O kw1281test documenta dois casos (Kwp2000Addressing.cs): a injeção
 // EDC16 acorda em 01 e responde em 10; o ABS MK60 acorda em 03 e responde em 28 ("o início completa e o
 // 1º pedido fica sem nada"). No carro real (22/12/2026), o câmbio aceitou o início em 02 (palavras 6B 8F)
-// e ficou calado ao 1A 9B com 02 no cabeçalho.
-export const CABECALHOS_K = { 0x01: [0x01, 0x10], 0x02: [0x02, 0x18] };
+// e ficou calado ao 1A 9B com 02 no cabeçalho. v7: na v6 (22/12/2026 20:40 UTC) o câmbio do carro real, um
+// Magneti Marelli 0C3 927 735 D, respondeu com 1A no cabeçalho (achado na 3ª rodada da busca, com pausa);
+// a 1ª tentativa já pergunta no 1A, sem pausa: se responder, a leitura fica mais curta e se sabe que a
+// pausa não era preciso.
+export const CABECALHOS_K = { 0x01: [0x01, 0x10], 0x02: [0x02, 0x1a, 0x18] };
 // Sondas, nesta ordem: "manter conexão" (3E, aceito em qualquer sessão) e a identificação (1A 9B, que vale
 // na sessão padrão logo depois do início, segundo a ISO 14230-3; o kw1281test usa as duas assim).
 const SONDAS_K = ['3E', '1A9B'];
@@ -335,6 +338,12 @@ export async function sondarLinhaK(elm, { endereco = 0x02, baud = 10, completo =
   return lerLinhaK(elm, await abrirLinhaK(elm, { endereco, baud }), { completo });
 }
 
+// v7: pedidos de leitura de falhas, nesta ordem: o da VW (status 02, todos os grupos); o mesmo só com o grupo
+// motor e câmbio (00 00); status 00 (todos os grupos e só motor e câmbio); estado das falhas (17) e a
+// leitura simples (13). Todos só leem; apagar (14) é barrado pela trava.
+export const PEDIDOS_FALHAS_K = ['1802FF00', '18020000', '1800FF00', '18000000', '17FF00', '170000', '13'];
+export const MAX_BLOCOS_K = 0x40;
+
 // Depois de abrir: identificação, sessão, falhas e blocos, com o cabeçalho que ficou no adaptador (o que respondeu).
 export async function lerLinhaK(elm, k, { completo = true } = {}) {
   const id0 = k.respostaId;
@@ -369,11 +378,19 @@ export async function lerLinhaK(elm, k, { completo = true } = {}) {
     }
     anotar(espacar(s), b);
   }
-  const f = await pedir('1802FF00');
-  if (f?.[0] === 0x58) k.falhas = { quantidade: f[1], lista: lerDTCsKWP(f), bruto: hexBytes(f) };
-  else anotar('18 02 FF 00', f);
+  // v7: memória de falhas. Primeiro o pedido da VW; se o módulo recusar ou calar, os outros pedidos de
+  // leitura da ISO 14230-3, até o 1º que responder (o câmbio Marelli recusou o da VW com 7F 18 12).
+  for (const p of PEDIDOS_FALHAS_K) {
+    const f = await pedir(p);
+    if ([0x58, 0x57, 0x53].includes(f?.[0])) {
+      k.falhas = { quantidade: f[1], lista: lerDTCsKWP(f), bruto: hexBytes(f), pedido: espacar(p) };
+      break;
+    }
+    anotar(espacar(p), f);
+  }
+  // v7: blocos até 0x40; para depois de 4 sem resposta seguidos (o câmbio Marelli respondeu os 12 da v6)
   let seguidas = 0;
-  for (let n = 1; n <= 12 && seguidas < 2; n++) {
+  for (let n = 1; n <= MAX_BLOCOS_K && seguidas < 4; n++) {
     const bm = await pedir(`21${hex2(n)}`, 4000);
     const bl = lerBlocoKWP(bm);
     if (bl) {

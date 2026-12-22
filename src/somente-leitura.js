@@ -65,7 +65,12 @@ export function kwpPermitido(b) {
   // sessão de diagnóstico padrão: a da VW (89) e a da norma ISO 14230 (81). Fora: 85 (programação), 86 e o resto.
   if (s === 0x10) return b.length === 2 && (b[1] === 0x89 || b[1] === 0x81);
   if (s === 0x1a) return b.length === 2; // identificação
-  if (s === 0x18) return b.length === 4 && b[1] === 0x02; // falhas por status
+  // falhas por status (18 ss gg gg): v7 aceita status 00 a 03 e qualquer grupo, porque o câmbio Marelli do carro
+  // real recusou o 18 02 FF 00 da VW (7F 18 12). Também leitura de falhas: estado por grupo (17 gg gg) e a
+  // leitura simples da ISO 14230-3 (13, com ou sem grupo). Apagar falhas (14) continua fora.
+  if (s === 0x18) return b.length === 4 && b[1] <= 0x03;
+  if (s === 0x17) return b.length === 3;
+  if (s === 0x13) return b.length === 1 || b.length === 3;
   if (s === 0x21) return b.length === 2; // bloco de medição
   if (s === 0x3e) return b.length <= 2; // manter conexão
   return false;

@@ -36,14 +36,14 @@ const enviados = (elm, desde = 0) => elm.log.slice(desde).filter((e) => e.dir ==
 const semBloqueio = (elm) => assert.ok(!elm.log.some((e) => e.dir === 'x'), 'nenhum comando foi barrado pela trava');
 const sondas = (xs) => xs.map((x) => `${x.pedido}@${x.cabecalho}`);
 
-test('versão 6', () => {
-  assert.equal(VERSAO, '6');
+test('versão 6 ou mais nova', () => {
+  assert.ok(Number(VERSAO) >= 6, VERSAO);
 });
 
 test('pausa: calado logo depois do início, responde com o ATSI e 0,5 s de pausa; lê tudo', async () => {
   const { r, elm } = await ler(PAUSA);
   const k = r.linhaK;
-  assert.deepEqual(sondas(k.sondas), ['3E@02', '3E@18', '1A 9B@02', '1A 9B@18'], 'a 1ª tentativa (igual à v5) fica calada');
+  assert.deepEqual(sondas(k.sondas), ['3E@02', '3E@1A', '3E@18', '1A 9B@02', '1A 9B@1A', '1A 9B@18'], 'a 1ª tentativa fica calada (v7: com o 1A)');
   assert.ok(k.sondas.every((x) => x.resposta === 'NO DATA'));
   assert.equal(k.cabecalho, '02');
   assert.deepEqual(k.busca.achou, { cab: '02', pedido: '3E', cabecalho: '02', rodada: 1 });
@@ -105,7 +105,7 @@ test('calado: 20 pedidos em 4 rodadas, nenhum responde; o relatório aponta cabo
   assert.equal(k.busca.rodadas, 4);
   assert.equal(k.busca.sondas.length, 20);
   assert.deepEqual([...new Set(k.busca.sondas.map((x) => x.cabecalho))], ['02', 'funcional', '18', '19', '1A', '1B', '1C', '1D', '1E', '1F', '10']);
-  assert.deepEqual(sondas(k.sondas), ['3E@02', '3E@18', '1A 9B@02', '1A 9B@18'], 'as sondas da 1ª tentativa continuam no relatório');
+  assert.deepEqual(sondas(k.sondas), ['3E@02', '3E@1A', '3E@18', '1A 9B@02', '1A 9B@1A', '1A 9B@18'], 'as sondas da 1ª tentativa continuam no relatório');
   assert.equal(k.conferencia.resultado, 'completo');
   assert.deepEqual(k.tentativas.map((x) => x.baud), [10400]);
   assert.equal(enviados(elm).filter((x) => x === 'ATSI').length, 4);

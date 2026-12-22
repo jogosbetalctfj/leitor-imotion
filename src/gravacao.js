@@ -20,8 +20,9 @@ async function tentar(elm, cmd, opcoes) {
 
 const num = (x) => (typeof x === 'number' ? x.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : String(x));
 
-// Um campo de bloco de medição: valor com unidade, ou o tipo cru quando a fórmula não é conhecida.
-export const textoCampo = (c) => ('valor' in c ? `${num(c.valor)} ${c.un}` : `tipo ${hex2(c.tipo)} (a=${c.a} b=${c.b})`);
+// Um campo de bloco de medição: valor com unidade, texto (letras), ou o tipo cru quando a fórmula não é conhecida.
+export const textoCampo = (c) =>
+  'valor' in c ? `${num(c.valor)}${c.un ? ` ${c.un}` : ''}` : 'texto' in c ? c.texto : `tipo ${hex2(c.tipo)} (a=${c.a} b=${c.b})`;
 
 // Como escutar o câmbio com este adaptador: 'ma' (ATMA), 'carona' (pedido OBD com filtro) ou null (não dá).
 export function modoEscuta(r) {
@@ -32,8 +33,46 @@ export function modoEscuta(r) {
   return null;
 }
 
-// Até 4 blocos que responderam no "Ler tudo", em ordem.
-const escolher = (blocos) => blocos.map((b) => b.bloco).slice(0, 4);
+// v7: até 6 blocos para o ao vivo. Primeiro, até 4 com mais campos de unidade física (bar, A, °C, rpm...);
+// depois, até 2 com mais letras (alavanca e marcha: no câmbio Marelli da v6 elas mudaram ao engatar);
+// o resto, os que têm números. Empate: o de número menor. Sem fórmula nenhuma (como na v6), ficam os primeiros.
+// Quem usa pode trocar a lista na tela.
+export const MAX_BLOCOS_VIVO = 6;
+const contar = (b, f) => (b.campos ?? []).filter(f).length;
+const fisicos = (b) => contar(b, (c) => 'valor' in c && c.un);
+const letras = (b) => contar(b, (c) => 'texto' in c && c.tipo === 0x11);
+const numeros = (b) => contar(b, (c) => 'valor' in c && !c.un);
+export function escolherBlocos(blocos, max = MAX_BLOCOS_VIVO) {
+  const fica = [];
+  const pegar = (nota, quantos) => {
+    const ordem = blocos.filter((b) => !fica.includes(b.bloco) && nota(b) > 0).sort((x, y) => nota(y) - nota(x) || x.bloco - y.bloco);
+    for (const b of ordem.slice(0, Math.max(0, Math.min(quantos, max - fica.length)))) fica.push(b.bloco);
+  };
+  pegar((b) => (fisicos(b) ? fisicos(b) * 10 + numeros(b) + letras(b) : 0), 4);
+  pegar(letras, 2);
+  pegar((b) => numeros(b) + letras(b) + fisicos(b), max);
+  pegar(() => 1, max); // nada com fórmula: os primeiros, em ordem
+  return fica.sort((x, y) => x - y);
+}
+const escolher = (blocos) => escolherBlocos(blocos);
+
+// v7: a lista que a pessoa digitou ("2, 5, 7"): números de 1 a 255, sem repetir, até 6. null = nada válido.
+export function lerListaBlocos(texto, max = MAX_BLOCOS_VIVO) {
+  const ns = String(texto ?? '').split(/[^0-9]+/).filter(Boolean).map(Number).filter((n) => n >= 1 && n <= 255);
+  const unicos = [...new Set(ns)].slice(0, max);
+  return unicos.length ? unicos : null;
+}
+
+// v7: aplica a lista digitada à fonte do ao vivo. Só ficam os blocos que responderam no "Ler tudo"; os outros
+// voltam em foraDaLista (o site avisa). Lista vazia ou só com blocos que não existem = fica a escolha automática.
+export function blocosDoAoVivo(fonte, texto) {
+  const pedidos = lerListaBlocos(texto);
+  if (!pedidos) return { blocos: fonte.blocos, foraDaLista: [] };
+  const existem = fonte.disponiveis ?? fonte.blocos;
+  const blocos = pedidos.filter((n) => existem.includes(n));
+  const foraDaLista = pedidos.filter((n) => !existem.includes(n));
+  return { blocos: blocos.length ? blocos : fonte.blocos, foraDaLista };
+}
 
 // Qual caminho usar no câmbio ao vivo, a partir do resultado do "Ler tudo".
 export function fonteAoVivo(r) {
@@ -42,12 +81,15 @@ export function fonteAoVivo(r) {
     return { tipo: 'rede', modo: modoEscuta(r), texto: 'pela rede: o que o câmbio manda ao painel (0x440/0x540)' };
   }
   if (r.tp20?.abriu && r.tp20.blocos?.length) {
-    return { tipo: 'tp20', blocos: escolher(r.tp20.blocos), texto: 'pelo diagnóstico (TP2.0): blocos de medição do câmbio' };
+    return {
+      tipo: 'tp20', blocos: escolher(r.tp20.blocos), disponiveis: r.tp20.blocos.map((b) => b.bloco),
+      texto: 'pelo diagnóstico (TP2.0): blocos de medição do câmbio',
+    };
   }
   if (r.linhaK?.cabecalho && r.linhaK.blocos?.length) {
     const k = r.linhaK;
     return {
-      tipo: 'linhaK', baud: k.baud === 9600 ? 96 : 10, blocos: escolher(k.blocos),
+      tipo: 'linhaK', baud: k.baud === 9600 ? 96 : 10, blocos: escolher(k.blocos), disponiveis: k.blocos.map((b) => b.bloco),
       // v5: o endereço a que o câmbio respondeu e a sessão que ele aceitou no "Ler tudo"
       cabecalho: k.cabecalho, sessao: k.sessaoPedido ?? null,
       // v6: se o câmbio só respondeu na busca (com pausa depois do início), o ao vivo repete o mesmo jeito
