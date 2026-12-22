@@ -6,7 +6,10 @@ import { CARROS, CarroOficina } from './demo-oficina.js';
 import { nomeDaFalha } from './falhas.js';
 import { PASSOS, lerMotor, veredito } from './leitura-oficina.js';
 import { TransporteLembrado, motivoDaAbertura } from './ligacao.js';
-import { ANOS, COMBUSTIVEIS, QUEIXAS, ausentes, dataHora, emFrase, foraDoAlcance, numero, outroModulo, textoDaFalha, textoDaLeitura, valor } from './texto.js';
+import {
+  ANOS, COMBUSTIVEIS, QUEIXAS, ausentes, carroPelaCentral, dataHora, emFrase, foraDoAlcance, medidas, navegador, notaDoMotorFrio, numero, outroModulo, textoDaFalha,
+  textoDaLeitura, valor,
+} from './texto.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -88,7 +91,6 @@ async function ler(op = {}) {
     if (etapa === 'cancelou' || etapa === 'toque') semAdaptador = etapa;
     else naoLeu({ etapa, motivo: e.message }, elm.log);
   } finally {
-    clearTimeout(elm.pendente?.timer);
     await t.fechar();
     manterTelaAcesa(false);
     ocupado = false;
@@ -217,7 +219,7 @@ function notaDoVeredito(r) {
   return '';
 }
 
-const NA_FRENTE = [0x0c, 0x05, 0x0b, 0x10, 0x11, 0x06, 0x07, 0x42]; // o que se olha primeiro; o resto fica na dobra
+const NA_FRENTE = [0x0c, 0x05, 0x0b, 0x10, 0x11, 0x06, 0x07]; // o que se olha primeiro, depois da tensão; o resto fica na dobra
 
 function abrirLeitura(caso) {
   atual = caso;
@@ -229,6 +231,8 @@ function abrirLeitura(caso) {
   $('veredito-apoio').textContent = `Luz da injeção ${r.luz === null ? 'não informada pelo carro' : r.luz ? 'acesa' : 'apagada'}${motor}`;
   $('veredito-nota').textContent = casos.guardou ? notaDoVeredito(r) : 'O celular não guardou esta leitura. Mande agora, antes de sair desta tela.';
   $('anotar-numero').textContent = numero(caso.n);
+  $('carro').hidden = !r.carro;
+  $('carro-nome').textContent = carroPelaCentral(r);
   $('apelido').value = caso.apelido;
 
   $('falhas').replaceChildren(...r.falhas.map((f) => {
@@ -250,13 +254,16 @@ function abrirLeitura(caso) {
   $('retrato-titulo').textContent = `Quando a ${r.retrato.codigo} apareceu`;
   $('retrato').replaceChildren(...r.retrato.valores.map(par));
 
-  $('bloco-agora').hidden = !r.sensores.length;
+  const agora = medidas(r);
+  const frio = notaDoMotorFrio(r);
+  $('bloco-agora').hidden = !agora.length;
   $('agora-titulo').textContent = r.motorLigado === null ? 'Agora' : `Agora, com o motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
-  $('agora').replaceChildren(...r.sensores.filter((s) => NA_FRENTE.includes(s.pid)).map(par));
+  $('agora').replaceChildren(...agora.filter((s) => !s.pid || NA_FRENTE.includes(s.pid)).map(par));
+  $('agora-nota').textContent = frio && `Motor ainda frio: ${frio}.`;
   $('dobra-sensores').open = false;
   $('todos-sensores').replaceChildren(
-    ...[...r.sensores, ...r.sondas].map(par),
-    ...[['malha', r.malha], ['combustível, segundo o carro', r.combustivel], ['norma do carro', r.norma], ['ligação', r.rede.nome]].filter(([, v]) => v).map(([n, v]) => parDeTexto(n, v)),
+    ...agora.map(par),
+    ...[['malha', r.malha], ['combustível, segundo o carro', r.combustivel], ['norma do carro', r.norma], ['número da central', r.central], ['ligação', r.rede.nome]].filter(([, v]) => v).map(([n, v]) => parDeTexto(n, v)),
   );
 
   const testes = r.testes ?? [];
@@ -285,7 +292,7 @@ function montarInicio() {
     const b = el('button');
     b.type = 'button';
     const resumo = { falha: plural(c.leitura.falhas.length, 'falha', 'falhas'), pendente: 'não confirmada', limpa: 'sem falha', incompleta: 'incompleta' }[v];
-    b.append(el('span', 'n', numero(c.n)), el('span', 'quem', c.apelido || 'Sem apelido'), el('span', 'quando', `${dataHora(c.quando)}${c.enviada ? ' · mandada' : ''}`), el('span', `marca tom-${v}`, resumo));
+    b.append(el('span', 'n', numero(c.n)), el('span', 'quem', c.apelido || carroPelaCentral(c.leitura) || 'Sem apelido'), el('span', 'quando', `${dataHora(c.quando)}${c.enviada ? ' · mandada' : ''}`), el('span', `marca tom-${v}`, resumo));
     b.onclick = () => abrirLeitura(c);
     const li = el('li');
     li.append(b);
@@ -301,8 +308,7 @@ const contagemEmTexto = () => textoDaContagem(casos.contagem(), { dia: (iso) => 
 async function aparelho() {
   try {
     const d = await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion', 'fullVersionList']);
-    const chrome = d.fullVersionList.find((x) => x.brand === 'Google Chrome') ?? d.fullVersionList.find((x) => x.brand === 'Chromium');
-    return [d.model, `${d.platform} ${d.platformVersion}`, chrome && `${chrome.brand} ${chrome.version}`].filter(Boolean).join(' · ');
+    return [d.model, `${d.platform} ${d.platformVersion}`, navegador(d.fullVersionList)].filter(Boolean).join(' · ');
   } catch {
     return null;
   }
@@ -324,6 +330,7 @@ const refazerTexto = () => ($('envio-texto').textContent = envio.texto());
 
 $('bt-mandar').onclick = async () => {
   const caso = atual;
+  const anoLido = caso.leitura.carro?.ano;
   const ap = await aparelho();
   const mudar = (campo) => (v) => {
     casos.mudar(caso.n, { [campo]: v });
@@ -332,14 +339,15 @@ $('bt-mandar').onclick = async () => {
   abrirEnvio(`Mandar a leitura ${numero(caso.n)}`, () => textoDaLeitura(caso.leitura, caso, { log: caso.log, aparelho: ap, simulado: Boolean(demo) }), {
     perguntas: [
       pergunta('Por que o carro veio?', QUEIXAS, () => caso.queixas, mudar('queixas'), { varias: true, apoio: 'pode marcar mais de um' }),
-      pergunta('Combustível no tanque agora', COMBUSTIVEIS, () => caso.combustivel, mudar('combustivel')),
-      pergunta('Ano do carro', ANOS, () => caso.ano, mudar('ano')),
+      pergunta('Combustível na hora da leitura', COMBUSTIVEIS, () => caso.combustivel, mudar('combustivel'), { apoio: 'carro a gás: marque em qual estava rodando' }),
+      pergunta('Ano do carro', ANOS, () => caso.ano, mudar('ano'), { apoio: anoLido && `a central diz ${anoLido}; toque em outro se estiver errado` }),
     ],
     aoMandar: () => {
       casos.mudar(caso.n, { enviada: true });
       $('bt-mandar').textContent = 'Mandar de novo';
     },
   });
+  $('envio-depois').textContent = `No WhatsApp, escreva embaixo: ${emFrase(['modelo', ...(anoLido ? [] : ['ano']), 'motor', 'o que você testaria primeiro'])}.`;
 };
 $('bt-mandar-falha').onclick = async () => {
   const { registro, ...f } = falhaAtual;

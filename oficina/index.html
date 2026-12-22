@@ -112,6 +112,10 @@
 
       <div class="bloco anotar">
         <p>Anote na ordem de serviço: <b>leitura <span id="anotar-numero"></span></b></p>
+        <div id="carro" class="carro" hidden>
+          <p id="carro-nome"></p>
+          <p class="apoio">É o que diz a central. Se não bate com o carro, ela pode ter vindo de outro.</p>
+        </div>
         <label for="apelido">Apelido do carro <small>fica só neste celular</small></label>
         <input id="apelido" type="text" maxlength="40" autocomplete="off" placeholder="Gol prata">
       </div>
@@ -124,6 +128,7 @@
       <section id="bloco-agora" class="bloco" hidden>
         <h2 id="agora-titulo"></h2>
         <dl id="agora" class="valores"></dl>
+        <p id="agora-nota" class="apoio"></p>
         <details id="dobra-sensores" class="dobra dentro">
           <summary>Todos os sensores</summary>
           <dl id="todos-sensores" class="valores lista"></dl>
@@ -164,7 +169,7 @@
         <pre id="envio-texto" class="previa" tabindex="0"></pre>
       </details>
       <div class="barra">
-        <p class="apoio largo">Não vai: chassi, placa e o apelido do carro. <span id="envio-depois">No WhatsApp, escreva embaixo: modelo, ano, motor e o que você testaria primeiro.</span></p>
+        <p class="apoio largo">Não vai: chassi, placa e o apelido do carro. <span id="envio-depois"></span></p>
         <button id="bt-enviar" class="cheio" type="button">Mandar</button>
         <button id="bt-copiar" class="contorno" type="button">Copiar</button>
       </div>
@@ -173,7 +178,7 @@
 
   <footer>
     <p><b>Este site só lê.</b> Não apaga falha, não ajusta nada e não aciona peça. Esses comandos são barrados antes de sair do celular (<a href="../src/somente-leitura.js">ver a trava</a>).</p>
-    <p>O chassi não é pedido ao carro. As leituras ficam neste celular até você mandar.</p>
+    <p>O chassi serve só para saber a marca e o ano: o celular lê, tira os dois e descarta o número na hora. As leituras ficam neste celular até você mandar.</p>
     <p><a id="link-demo" href="?demo=falhando">Ver com um carro simulado</a></p>
   </footer>
 </body>

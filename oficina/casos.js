@@ -1,6 +1,6 @@
 // Memória da oficina, só neste celular: leituras numeradas (com apelido) e a contagem das tentativas.
 // Nada daqui sai sozinho. O que a contagem manda são números, sem carro e sem dono.
-import { SIMULADO } from './texto.js';
+import { SIMULADO, grupoDoAno } from './texto.js';
 
 const CHAVE = 'oficina.ensaio';
 const MAXIMO = 150;
@@ -38,15 +38,16 @@ export class Casos {
   }
 
   novaLeitura(r, log = []) {
-    const caso = { n: this.d.proximo++, quando: r.quando, apelido: '', ano: null, combustivel: null, queixas: [], apagou: false, enviada: false, leitura: r, log };
+    const ano = grupoDoAno(r.carro?.ano); // já vem marcado quando a central informa; a oficina corrige se precisar
+    const caso = { n: this.d.proximo++, quando: r.quando, apelido: '', ano, combustivel: null, queixas: [], apagou: false, enviada: false, leitura: r, log };
     this.d.leituras.unshift(caso);
     this.d.leituras.length = Math.min(this.d.leituras.length, MAXIMO);
-    this.tentativa('leu', r.quando, caso.n);
+    this.tentativa('leu', r.quando, caso.n, ano);
     return caso;
   }
 
-  tentativa(resultado, quando = new Date().toISOString(), n = null) {
-    const t = { resultado, quando, ano: null, n };
+  tentativa(resultado, quando = new Date().toISOString(), n = null, ano = null) {
+    const t = { resultado, quando, ano, n };
     this.d.tentativas.push(t);
     this.gravar();
     return t;

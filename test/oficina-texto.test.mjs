@@ -6,7 +6,7 @@ import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { lerMotor } from '../oficina/leitura-oficina.js';
 import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
 import { Casos, textoDaContagem } from '../oficina/casos.js';
-import { dataHora, emFrase, linhasDoLog, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
+import { QUEIXAS, ausentes, carroPelaCentral, dataHora, emFrase, linhasDoLog, navegador, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
 
 const fuso = 'America/Sao_Paulo';
 const memoria = (inicio = {}) => {
@@ -23,16 +23,82 @@ test('o texto leva os fatos e as respostas da oficina, e não leva o apelido do 
   const { r, log } = await ler('falhando');
   const casos = new Casos(memoria());
   const { n } = casos.novaLeitura(r, log);
-  const caso = casos.mudar(n, { apelido: 'Gol do João RIO2A18', combustivel: 'Etanol', queixas: ['Falhando', 'Sem força'], ano: '2011 em diante' });
+  const caso = casos.mudar(n, { apelido: 'Gol do João RIO2A18', combustivel: 'Etanol', queixas: ['Falhando', 'Sem força'] });
   const t = textoDaLeitura(r, caso, { log, fuso });
   assert.ok(!/João|RIO2A18|Gol/.test(t));
-  assert.match(t, /^\*Leitura 001\* · 04\/01\/2027 09:30\n\*Luz da injeção:\* acesa · motor ligado\n/);
+  assert.match(t, /^\*Leitura 001\* · 04\/01\/2027 09:30\n\*Carro:\* Chevrolet, ano-modelo 2013\n\*Luz da injeção:\* acesa · motor ligado\n/);
   assert.match(t, /• P0303 \(confirmada\): Falha de combustão no cilindro 3\n• P0171 \(pendente\): Mistura pobre/);
-  assert.match(t, /\*A oficina informou:\* queixa: falhando, sem força · combustível no tanque: etanol · ano: 2011 em diante/);
+  assert.match(t, /\*A oficina informou:\* queixa: falhando, sem força · combustível na hora da leitura: etanol\n/);
   assert.match(t, /\*AUSENTE:\* falhas permanentes \(o carro disse que não oferece essa lista\)\n\*Não foi lido:\* câmbio, ABS, airbag, painel/);
   assert.match(t, /\n03: 7E8 04 43 01 03 03\n/); // dado bruto, para conferir a leitura depois
   assert.ok(!t.includes('SIMULADO'));
   assert.match(textoDaLeitura(r, caso, { fuso, simulado: true }), /^\*CARRO SIMULADO, dados inventados\*\n/);
+});
+
+// O que o primeiro carro de verdade mostrou que faltava.
+test('a tensão da bateria abre a lista do "Agora", mesmo quando nenhum sensor responde', async () => {
+  const { r } = await ler('falhando');
+  const t = textoDaLeitura(r, { n: 1, queixas: [] }, { fuso });
+  assert.match(t, /\n\*Agora:\*\ntensão da bateria 14,0 V · rotação 850 rpm · /);
+  assert.equal(t.match(/14,0 V/g).length, 1); // uma vez só: saiu da linha técnica
+  assert.match(textoDaLeitura({ ...r, sensores: [], sondas: [], malha: null }, { n: 1, queixas: [] }, { fuso }), /\n\*Agora:\*\ntensão da bateria 14,0 V\n/);
+  assert.ok(!/tensão da bateria/.test(textoDaLeitura({ ...r, adaptador: { ...r.adaptador, tensao: null } }, { n: 1, queixas: [] }, { fuso })));
+});
+
+test('carro a gás com o câmbio ruim: a queixa existe na lista e o GNV continua sigla', async () => {
+  assert.ok(QUEIXAS.includes('Câmbio'));
+  const t = textoDaLeitura((await ler('limpo')).r, { n: 2, queixas: ['Câmbio'], combustivel: 'GNV' }, { fuso });
+  assert.match(t, /\*A oficina informou:\* queixa: câmbio · combustível na hora da leitura: GNV\n/);
+});
+
+test('motor frio: o texto avisa que o ajuste e as sondas ainda não valem', async () => {
+  const aviso = /malha aberta, motor ainda frio: o ajuste de combustível e as sondas só valem com o motor quente\n/;
+  assert.match(textoDaLeitura((await ler('limpo')).r, { n: 3, queixas: [] }, { fuso }), aviso);
+  assert.match(textoDaLeitura((await ler('falhando')).r, { n: 4, queixas: [] }, { fuso }), /\nmalha fechada, a sonda corrige a mistura\n/);
+});
+
+test('que carro é: o que a central disse, o que faltou e o número da peça', async () => {
+  const texto = (r, caso) => textoDaLeitura(r, { n: 6, queixas: [], ...caso }, { fuso });
+  const { r } = await ler('falhando');
+  assert.match(texto(r), /^Técnico: .* · central SIMULADA-01 0303 · adaptador /m);
+  assert.equal(carroPelaCentral({ carro: { marca: 'Fiat', ano: null } }), 'Fiat');
+  assert.equal(carroPelaCentral({ carro: { marca: null, ano: 2017 } }), 'Ano-modelo 2017');
+  assert.equal(carroPelaCentral({ carro: null }) + carroPelaCentral({}), '');
+
+  const calado = (await ler('limpo')).r;
+  assert.match(texto(calado), /\*AUSENTE:\* marca e ano do carro \(não vieram da central\)\n[^]* · central AUSENTE · /);
+  assert.ok(!/\*Carro:/.test(texto(calado)));
+  assert.match(ausentes((await ler('muitas')).r).join(), /marca do carro \(fabricante fora da nossa lista\)/);
+});
+
+test('o ano que a central informa já vem marcado; a oficina corrige, e a correção aparece no texto', async () => {
+  const casos = new Casos(memoria());
+  const { r } = await ler('antigo'); // 2008
+  const caso = casos.novaLeitura(r);
+  assert.equal(caso.ano, 'Até 2008');
+  assert.deepEqual(casos.contagem().porAno, { 'Até 2008': { total: 1, leu: 1 } });
+  const texto = () => textoDaLeitura(r, caso, { fuso });
+  assert.ok(!/A oficina informou/.test(texto())); // foi a central que disse, não a oficina
+  casos.mudar(caso.n, { ano: '2011 em diante' });
+  assert.match(texto(), /\*Carro:\* Fiat, ano-modelo 2008\n[^]*\*A oficina informou:\* ano: 2011 em diante\n/);
+  assert.deepEqual(casos.contagem().porAno, { '2011 em diante': { total: 1, leu: 1 } });
+  assert.equal(casos.novaLeitura((await ler('limpo')).r).ano, null);
+});
+
+test('leitura guardada por versão antiga: sai com a versão em que foi feita e não diz que faltou o que ela não perguntava', async () => {
+  const { central, carro, ...antiga } = (await ler('limpo')).r;
+  const t = textoDaLeitura({ ...antiga, versao: 'ensaio 1' }, { n: 5, queixas: [], ano: '2011 em diante' }, { fuso });
+  assert.match(t, /· página ensaio 1$/m);
+  assert.match(t, /\*A oficina informou:\* ano: 2011 em diante\n/);
+  assert.ok(!/central|AUSENTE/.test(t), t);
+});
+
+test('nome do navegador: a marca de verdade, não o motor nem a marca falsa', () => {
+  const v = (brand, version = '158.0.0.0') => ({ brand, version });
+  assert.equal(navegador([v('Not A;Brand', '99'), v('Chromium'), v('Google Chrome')]), 'Google Chrome 158.0.0.0');
+  assert.equal(navegador([v('Chromium'), v('Brave'), v('Not_A Brand', '24')]), 'Brave 158.0.0.0');
+  assert.equal(navegador([v('Chromium'), v('Not)A;Brand', '8')]), 'Chromium 158.0.0.0');
+  assert.equal(navegador(), null);
 });
 
 test('lista que não chegou inteira sai como AUSENTE, nunca como "nenhuma"', async () => {
@@ -45,7 +111,7 @@ test('lista que não chegou inteira sai como AUSENTE, nunca como "nenhuma"', asy
 
 test('quando não lê, o texto diz em que ponto parou', () => {
   const t = textoDaFalha({ etapa: 'carro-mudo', motivo: 'o adaptador não conseguiu falar com o carro', quando: '2027-01-04T12:30:00Z', ano: 'Até 2008', fuso, aparelho: 'SM-A546E' });
-  assert.equal(t, '*Não leu* · 04/01/2027 09:30\n*O que aconteceu:* o carro não respondeu\n*Ano do carro:* até 2008\nTécnico: aviso "o adaptador não conseguiu falar com o carro" · página ensaio 1 · SM-A546E');
+  assert.equal(t, '*Não leu* · 04/01/2027 09:30\n*O que aconteceu:* o carro não respondeu\n*Ano do carro:* até 2008\nTécnico: aviso "o adaptador não conseguiu falar com o carro" · página ensaio 2 · SM-A546E');
 });
 
 test('números como na oficina: vírgula, sinal e unidade', () => {
