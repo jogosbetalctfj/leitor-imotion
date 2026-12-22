@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f5257">
+  <meta name="robots" content="noindex">
+  <title>Leitor da oficina · só leitura</title>
+  <link rel="icon" href="icone.svg" type="image/svg+xml">
+  <link rel="icon" href="icone-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="icone-192.png">
+  <link rel="stylesheet" href="estilo.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body data-tela="inicio">
+  <header class="topo">
+    <svg class="tomada" viewBox="0 0 48 48" aria-hidden="true">
+      <path d="M5 13h38l-5.5 22h-27z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+      <g fill="currentColor">
+        <circle cx="15" cy="21" r="2"/><circle cx="21" cy="21" r="2"/><circle cx="27" cy="21" r="2"/><circle cx="33" cy="21" r="2"/>
+        <circle cx="16" cy="28" r="2"/><circle cx="21.3" cy="28" r="2"/><circle cx="26.7" cy="28" r="2"/><circle cx="32" cy="28" r="2"/>
+      </g>
+    </svg>
+    <button id="bt-inicio" class="volta" type="button" aria-label="Voltar ao início">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <div class="nome">
+      <h1>Leitor da oficina</h1>
+      <p>Versão de ensaio</p>
+    </div>
+    <span class="selo">Só leitura</span>
+  </header>
+
+  <main>
+    <p id="faixa-demo" class="faixa" hidden>Carro simulado: dados inventados</p>
+
+    <section id="tela-inicio" class="tela">
+      <p id="recado" class="recado" role="status" hidden></p>
+      <button id="bt-ler" class="disco" type="button">
+        <span class="disco-palavra">Ler</span>
+        <span class="disco-apoio">o motor do carro</span>
+      </button>
+      <ol class="antes">
+        <li>Adaptador na tomada do carro</li>
+        <li>Ignição ligada. Se pega, motor ligado</li>
+        <li>Bluetooth do celular ligado</li>
+      </ol>
+
+      <details id="primeira-vez" class="dobra">
+        <summary>Primeira vez neste celular</summary>
+        <ol class="passos">
+          <li>Com o adaptador na tomada e a ignição ligada, abra no celular <b>Configurações › Bluetooth</b> e toque em <b>OBDII</b>. A senha é <b>1234</b>. Se recusar, <b>0000</b>.</li>
+          <li>Feche outros apps de leitura. Só um usa o adaptador por vez.</li>
+          <li>Volte aqui, toque em <b>Ler</b> e escolha o adaptador na lista. Nas próximas vezes ele abre sozinho.</li>
+        </ol>
+        <div class="fila">
+          <button id="bt-trocar" class="leve" type="button">Escolher outro adaptador</button>
+          <button id="bt-todos" class="leve" type="button">Não aparece? Ver todos</button>
+        </div>
+      </details>
+
+      <section id="guardadas" class="bloco" hidden>
+        <h2>Últimas leituras</h2>
+        <ul id="leituras" class="leituras"></ul>
+        <button id="bt-mais" class="leve largo" type="button" hidden>Ver todas</button>
+      </section>
+
+      <details id="dobra-contagem" class="dobra" hidden>
+        <summary>Contagem do teste</summary>
+        <p class="apoio">Quantas vezes leu e quantas não leu. Só números, sem carro e sem dono.</p>
+        <pre id="contagem" class="previa"></pre>
+        <div class="fila">
+          <button id="bt-contagem" class="leve" type="button">Mandar a contagem</button>
+          <button id="bt-apagar" class="leve perigo" type="button">Apagar tudo deste celular</button>
+        </div>
+      </details>
+    </section>
+
+    <section id="tela-lendo" class="tela" hidden>
+      <div id="anel" class="disco anel" role="progressbar" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" aria-labelledby="passo">
+        <span id="anel-numero" class="disco-palavra">1</span>
+        <span class="disco-apoio">de 5</span>
+      </div>
+      <p id="passo" class="passo" role="status">Falando com o adaptador</p>
+      <p id="passo-apoio" class="apoio centro">Não desligue a ignição.</p>
+    </section>
+
+    <section id="tela-falhou" class="tela" hidden>
+      <div class="veredito aviso">
+        <h2 id="falhou-titulo"></h2>
+        <p id="falhou-resumo"></p>
+      </div>
+      <ol id="falhou-dicas" class="dicas"></ol>
+      <button id="bt-de-novo" class="cheio largo" type="button">Tentar de novo</button>
+      <div id="falhou-acoes" class="fila">
+        <button id="bt-falhou-trocar" class="leve" type="button">Escolher outro adaptador</button>
+        <button id="bt-mandar-falha" class="leve" type="button">Mandar o que aconteceu</button>
+      </div>
+      <div id="falhou-ano" class="bloco"></div>
+    </section>
+
+    <section id="tela-resultado" class="tela" hidden>
+      <div id="veredito" class="veredito">
+        <p id="leitura-numero" class="etiqueta"></p>
+        <h2 id="veredito-titulo"></h2>
+        <p id="veredito-apoio"></p>
+        <p id="veredito-nota" class="nota"></p>
+      </div>
+
+      <div id="falhas" class="falhas"></div>
+      <p id="proximo" class="proximo"></p>
+
+      <div class="bloco anotar">
+        <p>Anote na ordem de serviço: <b>leitura <span id="anotar-numero"></span></b></p>
+        <label for="apelido">Apelido do carro <small>fica só neste celular</small></label>
+        <input id="apelido" type="text" maxlength="40" autocomplete="off" placeholder="Gol prata">
+      </div>
+
+      <section id="bloco-retrato" class="bloco" hidden>
+        <h2 id="retrato-titulo"></h2>
+        <dl id="retrato" class="valores"></dl>
+      </section>
+
+      <section id="bloco-agora" class="bloco" hidden>
+        <h2 id="agora-titulo"></h2>
+        <dl id="agora" class="valores"></dl>
+        <details id="dobra-sensores" class="dobra dentro">
+          <summary>Todos os sensores</summary>
+          <dl id="todos-sensores" class="valores lista"></dl>
+        </details>
+      </section>
+
+      <section id="bloco-testes" class="bloco" hidden>
+        <h2 id="testes-titulo"></h2>
+        <p id="testes-apoio" class="apoio"></p>
+        <ul id="testes" class="testes"></ul>
+      </section>
+
+      <section class="bloco">
+        <h2>Não foi lido</h2>
+        <ul id="ausentes" class="ausentes"></ul>
+      </section>
+
+      <div id="apagou" class="bloco"></div>
+
+      <div class="barra">
+        <button id="bt-mandar" class="cheio" type="button">Mandar no WhatsApp</button>
+        <button id="bt-outra" class="contorno" type="button">Ler de novo</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="envio" aria-labelledby="envio-titulo">
+    <form method="dialog">
+      <div class="envio-topo">
+        <h2 id="envio-titulo">Mandar</h2>
+        <button class="fechar" value="fechar" aria-label="Fechar sem mandar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div id="envio-perguntas"></div>
+      <details id="envio-dobra" class="dobra">
+        <summary>Ver o texto que vai ser enviado</summary>
+        <pre id="envio-texto" class="previa" tabindex="0"></pre>
+      </details>
+      <div class="barra">
+        <p class="apoio largo">Não vai: chassi, placa e o apelido do carro. <span id="envio-depois">Depois de mandar, escreva embaixo o modelo, o ano e o motor.</span></p>
+        <button id="bt-enviar" class="cheio" type="button">Mandar</button>
+        <button id="bt-copiar" class="contorno" type="button">Copiar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer>
+    <p><b>Este site só lê.</b> Não apaga falha, não ajusta nada e não aciona peça. Esses comandos são barrados antes de sair do celular (<a href="../src/somente-leitura.js">ver a trava</a>).</p>
+    <p>O chassi não é pedido ao carro. As leituras ficam neste celular até você mandar.</p>
+    <p><a id="link-demo" href="?demo=falhando">Ver com um carro simulado</a></p>
+  </footer>
+</body>
+</html>
