@@ -13,7 +13,7 @@ import { comprovado, cumpre, fingidos, testarAdaptador } from './adaptador.js';
 // v4: teste rápido do adaptador (para quem acabou de comprar um) e câmbio ao vivo pelo diagnóstico (gravacao.js).
 // v5: linha K como no carro real de 22/12/2026 (o câmbio aceitou o início em 02 e ficou calado ao 1º pedido):
 // procura o endereço do cabeçalho (02 e 18), abre a sessão (10 89 ou 10 81) e confere o fim do início (ATKW1).
-export const VERSAO = '5';
+export const VERSAO = '6';
 
 export const PASSOS = [
   'Adaptador',
@@ -213,65 +213,130 @@ export const CABECALHOS_K = { 0x01: [0x01, 0x10], 0x02: [0x02, 0x18] };
 const SONDAS_K = ['3E', '1A9B'];
 const RESPOSTA = { '3E': 0x7e, '1A9B': 0x5a };
 
-// Abre a linha K: início lento no endereço pedido (o 1º pedido dispara o início, cerca de 2,6 s) e procura
-// o endereço do cabeçalho a que o módulo responde. Qualquer resposta (positiva ou recusa 7F) prova o endereço.
-// Cada endereço calado custa até 0,6 s (ATST96), e as 4 sondas cabem nos 5 s que o módulo espera (P3max).
-export async function abrirLinhaK(elm, { endereco = 0x02, baud = 10, cabecalhos = CABECALHOS_K[endereco] ?? [endereco], sondas = SONDAS_K } = {}) {
+// v6: o cabeçalho de cada pedido. 'funcional' = a pergunta para todos (C1 33 F1, o endereço funcional do OBD):
+// quem responder se apresenta no 3º byte da resposta. O resto é físico (81 xx F1); o ELM327 põe o tamanho.
+const cabecalhoSH = (cab) => (cab === 'funcional' ? 'C133F1' : `81${cab}F1`);
+
+// Como terminou um início lento, pelo texto do adaptador. Com ATKW0 o ELM327 aceita as palavras-chave sem
+// conferir e não acusa se o último byte do início (o endereço invertido que o módulo devolve) não vier. Com
+// ATKW1, o padrão, ele confere: "BUS INIT: ...OK" = completo; "...ERROR" = faltou o fim (datasheet v1.4b).
+export function resultadoInicio(texto, palavras) {
+  const t = String(texto ?? '');
+  if (/ERROR/i.test(t)) return 'incompleto';
+  if (/BUS INIT:[ .]*OK/i.test(t) || (palavras && /(^|\n)\s*OK\s*($|\n)/i.test(t))) return 'completo';
+  return 'sem resposta';
+}
+
+// Abre a linha K: início lento no endereço pedido (cerca de 2,6 s) e procura o cabeçalho a que o módulo responde.
+// Qualquer resposta (positiva ou recusa 7F) prova o endereço. Cada pedido calado custa até 0,6 s (ATST96).
+// Sem pares: cada sonda em cada cabeçalho, e o 1º pedido dispara o início (como na v5).
+// v6, pares: lista [cabeçalho, pedido] na ordem. pausa (ms): início sozinho (ATSI, com ATKW1) e uma espera
+// antes do 1º pedido, como o kw1281test faz (300 ms); sem ATSI no adaptador, a espera vem depois do 1º pedido.
+// Se o ATSI não der um "OK" claro, fecha, espera o módulo largar (refazer, ms) e deixa o 1º pedido fazer o início.
+export async function abrirLinhaK(elm, {
+  endereco = 0x02, baud = 10, cabecalhos = CABECALHOS_K[endereco] ?? [endereco], sondas = SONDAS_K, pares = null, pausa = 0,
+  refazer = 6000,
+} = {}) {
   const alvo = hex2(endereco);
   const k = {
     alvo, baud: baud === 96 ? 9600 : 10400, iniciou: false, palavras: null, protocolo: null, kwBruto: null, bruto: null,
     cabecalho: null, origem: null, sondas: [], erro: null,
   };
+  const fila = pares ?? sondas.flatMap((s) => cabecalhos.map((c) => [hex2(c), s]));
   // ATPC fecha a sessão anterior (outro endereço); ATIB escolhe a velocidade
-  for (const c of ['ATPC', 'ATSP4', `ATIB${baud}`, `ATIIA${alvo}`, 'ATKW0', 'ATAL', 'ATST96']) {
+  for (const c of ['ATPC', 'ATSP4', `ATIB${baud}`, `ATIIA${alvo}`, pausa ? 'ATKW1' : 'ATKW0', 'ATAL', 'ATST96']) {
     if ((await tentar(elm, c)).includes('?')) {
       k.erro = `o adaptador não aceitou ${c}`;
       return k;
     }
   }
+  const lerPalavras = async () => {
+    const kwTxt = await tentar(elm, 'ATKW');
+    k.kwBruto = kwTxt || 'sem resposta';
+    const m = kwTxt.match(/1:\s*([0-9A-F]{2})\s*2:\s*([0-9A-F]{2})/i);
+    if (m && !(m[1] === '00' && m[2] === '00')) {
+      // 00 00 ou -- -- = nenhuma palavra recebida
+      k.palavras = `${m[1]} ${m[2]}`.toUpperCase();
+      k.protocolo = protocoloK(parseInt(m[1], 16), parseInt(m[2], 16));
+    }
+  };
   let primeira = true;
-  for (const s of sondas) {
-    for (const cab of cabecalhos) {
-      const h = hex2(cab);
-      await tentar(elm, `ATSH81${h}F1`);
-      const t = await tentar(elm, s, { ctx: 'kwp', timeout: primeira ? 15000 : 5000 });
-      const a = analisar(t, '4');
-      if (primeira) {
+  if (pausa) {
+    await tentar(elm, `ATSH${cabecalhoSH(fila[0][0])}`);
+    const t = await tentar(elm, 'ATSI', { timeout: 15000 });
+    if (t.trim() === '?') k.semSI = true; // adaptador sem ATSI: o 1º pedido faz o início
+    else {
+      await lerPalavras();
+      if (resultadoInicio(t, k.palavras) === 'completo') {
         primeira = false;
-        k.bruto = t || 'sem resposta';
-        const kwTxt = await tentar(elm, 'ATKW');
-        k.kwBruto = kwTxt || 'sem resposta';
-        const m = kwTxt.match(/1:\s*([0-9A-F]{2})\s*2:\s*([0-9A-F]{2})/i);
-        if (m && !(m[1] === '00' && m[2] === '00')) {
-          // 00 00 ou -- -- = nenhuma palavra recebida
-          k.palavras = `${m[1]} ${m[2]}`.toUpperCase();
-          k.protocolo = protocoloK(parseInt(m[1], 16), parseInt(m[2], 16));
-        }
-        const falhou = a.erros.find((e) => e.linha.includes('BUS INIT'));
-        k.iniciou = Boolean(a.quadros.length || k.palavras || a.outras.some((l) => l.startsWith('BUS INIT')));
-        if (falhou || !k.iniciou) {
-          k.erro = falhou ? `${falhou.motivo} (${falhou.linha})` : a.erros[0] ? `${a.erros[0].motivo} (${a.erros[0].linha})` : 'sem resposta';
-          return k;
-        }
-      }
-      const q = a.quadros.find((x) => x.bytes.length && (x.bytes[0] === RESPOSTA[s] || x.bytes[0] === 0x7f));
-      k.sondas.push({ pedido: espacar(s), cabecalho: h, resposta: q ? hexBytes(q.bytes) : a.erros[0]?.linha ?? 'sem resposta' });
-      if (q) {
-        k.cabecalho = h;
-        k.origem = q.id ?? h;
-        if (q.bytes[0] === 0x5a) k.respostaId = q.bytes;
-        return k;
+        k.inicio = t;
+        k.bruto = t;
+        k.conferencia = 'completo';
+        k.iniciou = true;
+        await esperar(pausa);
+        k.pausa = pausa;
+      } else {
+        // ATSI sem "OK" claro (ERROR, outra resposta ou nada): não desiste da rodada por causa dele
+        k.siFalhou = t || 'sem resposta';
+        Object.assign(k, { palavras: null, protocolo: null, kwBruto: null });
+        await tentar(elm, 'ATPC');
+        await esperar(refazer);
       }
     }
   }
-  k.erro = `aceitou o início, mas não respondeu aos pedidos (cabeçalho ${cabecalhos.map(hex2).join(' e ')})`;
+  for (const [cab, s] of fila) {
+    await tentar(elm, `ATSH${cabecalhoSH(cab)}`);
+    const t = await tentar(elm, s, { ctx: 'kwp', timeout: primeira ? 15000 : 5000 });
+    const a = analisar(t, '4');
+    if (primeira) {
+      primeira = false;
+      k.bruto = t || 'sem resposta';
+      await lerPalavras();
+      const falhou = a.erros.find((e) => e.linha.includes('BUS INIT'));
+      k.iniciou = Boolean(a.quadros.length || k.palavras || a.outras.some((l) => l.startsWith('BUS INIT')));
+      if (falhou || !k.iniciou) {
+        k.erro = falhou ? `${falhou.motivo} (${falhou.linha})` : a.erros[0] ? `${a.erros[0].motivo} (${a.erros[0].linha})` : 'sem resposta';
+        if (pausa) {
+          k.inicio = t || 'sem resposta';
+          k.conferencia = resultadoInicio(t, k.palavras);
+        }
+        return k;
+      }
+      if (pausa) {
+        k.inicio = t || 'sem resposta';
+        k.conferencia = resultadoInicio(t, k.palavras);
+        await esperar(pausa);
+        k.pausa = pausa;
+      }
+    }
+    const positiva = parseInt(s.slice(0, 2), 16) + 0x40;
+    const q = a.quadros.find((x) => x.bytes.length && (x.bytes[0] === positiva || x.bytes[0] === 0x7f));
+    k.sondas.push({ pedido: espacar(s), cabecalho: cab, resposta: q ? hexBytes(q.bytes) : a.erros[0]?.linha ?? 'sem resposta' });
+    if (q) {
+      k.cabecalho = cab === 'funcional' ? q.id : cab;
+      k.origem = q.id ?? cab;
+      k.achadoCom = { cab, pedido: s };
+      if (q.bytes[0] === 0x5a && s === '1A9B') k.respostaId = q.bytes;
+      else if (q.bytes[0] === 0x5a) k.outraId = { pedido: espacar(s), texto: ascii(q.bytes.slice(2)), bruto: hexBytes(q.bytes) };
+      if (q.bytes[0] === 0x50) k.sessaoAberta = { pedido: s, resposta: hexBytes(q.bytes) };
+      // a pergunta para todos revelou o endereço: dali em diante, pedidos só para ele
+      if (cab === 'funcional' && q.id) await tentar(elm, `ATSH81${q.id}F1`);
+      return k;
+    }
+  }
+  const tentados = [...new Set(fila.map(([c]) => (c === 'funcional' ? 'para todos' : c)))];
+  k.erro = `aceitou o início, mas não respondeu aos pedidos (cabeçalho ${lista(tentados)})`;
   return k;
 }
 
 // Linha K: abre (abrirLinhaK) e faz só pedidos KWP2000 de leitura no endereço que respondeu.
 // baud 10 = 10400 (o normal); 96 = 9600 (módulos VW antigos). completo: lê também sessão, falhas e blocos.
 export async function sondarLinhaK(elm, { endereco = 0x02, baud = 10, completo = true } = {}) {
-  const k = await abrirLinhaK(elm, { endereco, baud });
+  return lerLinhaK(elm, await abrirLinhaK(elm, { endereco, baud }), { completo });
+}
+
+// Depois de abrir: identificação, sessão, falhas e blocos, com o cabeçalho que ficou no adaptador (o que respondeu).
+export async function lerLinhaK(elm, k, { completo = true } = {}) {
   const id0 = k.respostaId;
   delete k.respostaId;
   Object.assign(k, { endereco: k.origem, sessao: null, sessaoPedido: null, identificacao: null, falhas: null, blocos: [], recusas: [] });
@@ -290,7 +355,12 @@ export async function sondarLinhaK(elm, { endereco = 0x02, baud = 10, completo =
   }
   if (!completo) return k;
   // Sessão de diagnóstico, para as falhas e os blocos: a da VW (10 89) e, se não, a padrão da norma (10 81).
-  for (const s of ['1089', '1081']) {
+  // v6: se a busca achou o câmbio justamente pelo pedido de sessão, ela já está aberta.
+  if (k.sessaoAberta) {
+    k.sessao = k.sessaoAberta.resposta;
+    k.sessaoPedido = k.sessaoAberta.pedido;
+  }
+  for (const s of k.sessaoAberta ? [] : ['1089', '1081']) {
     const b = await pedir(s);
     if (b?.[0] === 0x50) {
       k.sessao = hexBytes(b);
@@ -314,16 +384,39 @@ export async function sondarLinhaK(elm, { endereco = 0x02, baud = 10, completo =
   return k;
 }
 
-// Com ATKW0 o adaptador aceita as palavras-chave sem conferir e não acusa erro se o último byte do início
-// (o endereço invertido que o módulo devolve) não vier. Com ATKW1, o padrão do ELM327, ele confere:
-// "BUS INIT: ...OK" = início completo; "...ERROR" = faltou o fim do início (datasheet do ELM327 v1.4b).
-export async function conferirInicioK(elm, { endereco = 0x02, baud = 10 } = {}) {
-  const alvo = hex2(endereco);
-  for (const c of ['ATPC', 'ATSP4', `ATIB${baud}`, `ATIIA${alvo}`, 'ATKW1', 'ATAL', 'ATST96', `ATSH81${alvo}F1`]) await tentar(elm, c);
-  const t = await tentar(elm, '3E', { ctx: 'kwp', timeout: 15000 });
-  const bruto = t || 'sem resposta';
-  const resultado = /BUS INIT:[ .]*OK/i.test(bruto) ? 'completo' : /BUS INIT:.*ERROR/i.test(bruto) ? 'incompleto' : 'sem resposta';
-  return { bruto, resultado };
+// v6: quando o câmbio aceita o início e fica calado aos pedidos feitos logo em seguida (o carro real em
+// 22/12/2026, com 3E e 1A 9B nos cabeçalhos 02 e 18), rodadas com pausa de 0,5 s depois do início (ATSI).
+// Cada rodada começa do zero: fecha (ATPC), espera o módulo largar a sessão (5 s calado, P3max) e inicia de
+// novo. Para na 1ª resposta, positiva ou recusa (7F): as duas provam endereço e pedido.
+export const RODADAS_K = [
+  // 1. o próprio endereço, agora com pausa; além do 3E, a sessão (10 81 e 10 89) e identificações da ISO 14230-3
+  [['02', '3E'], ['02', '1081'], ['02', '1089'], ['02', '1A9B'], ['02', '1A80'], ['02', '1A90'], ['02', '1A91']],
+  // 2. a pergunta para todos (quem responder diz o próprio endereço) e o 18 (câmbio na SAE J2178), com pausa
+  [['funcional', '3E'], ['funcional', '1081'], ['18', '3E'], ['18', '1081'], ['18', '1A9B']],
+  // 3 e 4. o resto da faixa de câmbio da SAE J2178 (19 a 1F) e o 10, como o kw1281test faz com o 28 dos freios
+  [['19', '3E'], ['1A', '3E'], ['1B', '3E'], ['1C', '3E']],
+  [['1D', '3E'], ['1E', '3E'], ['1F', '3E'], ['10', '3E']],
+];
+
+export async function procurarLinhaK(elm, { endereco = 0x02, baud = 10, espera = 6000, pausa = 500, rodadas = RODADAS_K } = {}) {
+  const busca = { pausa, rodadas: 0, sondas: [], conferencia: null, semSI: false, achou: null };
+  let k = null;
+  for (const [i, pares] of rodadas.entries()) {
+    await tentar(elm, 'ATPC'); // para de manter a sessão; o módulo larga a dele depois de 5 s sem pedidos
+    await esperar(espera);
+    k = await abrirLinhaK(elm, { endereco, baud, pares, pausa, refazer: espera });
+    busca.rodadas = i + 1;
+    if (k.semSI) busca.semSI = true;
+    if (k.siFalhou) busca.siFalhou = k.siFalhou;
+    busca.sondas.push(...k.sondas.map((x) => ({ ...x, rodada: i + 1 })));
+    if (i === 0) busca.conferencia = { bruto: k.inicio ?? k.bruto ?? 'sem resposta', resultado: k.conferencia ?? 'sem resposta' };
+    if (!k.iniciou) break; // o início falhou: não adianta seguir
+    if (k.cabecalho) {
+      busca.achou = { ...k.achadoCom, cabecalho: k.cabecalho, rodada: i + 1 };
+      break;
+    }
+  }
+  return { k, busca };
 }
 
 const resumoK = (k) => ({
@@ -333,7 +426,7 @@ const resumoK = (k) => ({
 
 // Motor (01) primeiro, como prova de que a linha K e o endereço (ATIIA) funcionam neste carro e adaptador.
 // Depois o câmbio (02) a 10400. Se nem as palavras-chave vierem, tenta a 9600 (onde respondem módulos KW1281).
-// Se o câmbio aceitar o início e ficar calado, espera ele largar a sessão (5 s, P3max) e confere o início (ATKW1).
+// Se o câmbio aceitar o início e ficar calado, v6: procurarLinhaK (pausa, pergunta para todos, faixa 18 a 1F).
 export async function sondarLinhasK(elm, { espera = 6000 } = {}) {
   const tentativas = [];
   const motor = await sondarLinhaK(elm, { endereco: 0x01, baud: 10, completo: false });
@@ -346,8 +439,15 @@ export async function sondarLinhasK(elm, { espera = 6000 } = {}) {
     tentativas.push(resumoK(lento));
     if (lento.identificacao || lento.cabecalho || (lento.palavras && !cambio.palavras)) cambio = lento;
   } else if (!cambio.cabecalho && cambio.protocolo === 'KWP2000') {
-    await esperar(espera);
-    cambio.conferencia = await conferirInicioK(elm, { endereco: 0x02, baud: 10 });
+    // v6: busca com pausa, pergunta para todos e a faixa de câmbio; a 1ª rodada também confere o início (ATKW1)
+    const { k, busca } = await procurarLinhaK(elm, { endereco: 0x02, baud: 10, espera });
+    if (k?.cabecalho) {
+      const lido = await lerLinhaK(elm, k, { completo: true });
+      tentativas.push({ ...resumoK(lido), busca: true });
+      cambio = { ...lido, sondas: cambio.sondas };
+    }
+    cambio.conferencia = busca.conferencia;
+    cambio.busca = busca;
   }
   return { motor, cambio: { ...cambio, tentativas: tentativas.filter((x) => x.alvo === '02') }, tentativas };
 }
@@ -463,11 +563,14 @@ export async function lerTudo(elm, { aoPasso = () => {}, demo = false, esperaK =
     const m = r.linhaKMotor;
     const mTxt = m.identificacao ? 'motor respondeu' : 'motor não respondeu';
     const onde = k.cabecalho && k.cabecalho !== k.alvo ? ` no endereço ${k.cabecalho}` : '';
+    const b = k.busca;
+    const viaBusca = b?.achou ? ` (achado na busca da v6: ${b.achou.cab === 'funcional' ? 'pergunta para todos' : `cabeçalho ${b.achou.cab}`}, pedido ${espacar(b.achou.pedido)}, pausa de ${b.pausa} ms)` : '';
+    const semBusca = b && !b.achou ? ` · busca da v6: ${b.sondas.length} pedido(s) em ${b.rodadas} rodada(s), nenhum respondeu` : '';
     const kTxt = k.identificacao
-      ? `câmbio respondeu${onde}: ${k.identificacao}`
+      ? `câmbio respondeu${onde}${viaBusca}: ${k.identificacao}`
       : k.cabecalho
-        ? `câmbio respondeu${onde || ` no endereço ${k.cabecalho}`}, sem identificação`
-        : `câmbio: ${k.palavras ? `palavras-chave ${k.palavras} (${k.protocolo}) · ` : ''}${k.erro ?? 'sem resposta'}`;
+        ? `câmbio respondeu${onde || ` no endereço ${k.cabecalho}`}${viaBusca}, sem identificação`
+        : `câmbio: ${k.palavras ? `palavras-chave ${k.palavras} (${k.protocolo}) · ` : ''}${k.erro ?? 'sem resposta'}${semBusca}`;
     passo(8, k.identificacao || k.cabecalho ? 'ok' : k.palavras ? 'alerta' : 'nada', `${mTxt} · ${kTxt}`);
 
     passo(9, 'rodando');

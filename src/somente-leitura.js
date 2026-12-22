@@ -40,6 +40,8 @@ const AT_PERMITIDOS = [
   /^ATIIA0[12]$/, /^ATKW[01]?$/, /^ATAL$/,
   // v3: velocidade da linha K (10400 ou 9600), para módulos VW antigos que respondem a 9600
   /^ATIB(?:10|96)$/,
+  // v6: início lento sozinho (ATSI), para dar uma pausa entre o início e o 1º pedido
+  /^ATSI$/,
 ];
 
 // v4: comandos ST (adaptadores com chip STN ou compatível): só a identificação do chip.

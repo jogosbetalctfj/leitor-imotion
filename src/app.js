@@ -24,9 +24,20 @@ const DEMOS = {
     cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '18', sessaoK: true, motorK: false, motorTP20: false,
     cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
   },
-  // v5: o mesmo carro, com o câmbio calado depois do início (o que o adaptador novo viu na v4)
+  // v5: o mesmo carro, com o câmbio calado depois do início (o que o adaptador novo viu na v4 e na v5);
+  // na v6 ele passa pela busca inteira e nada responde
   calado: {
     cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: null, motorK: false, motorTP20: false,
+    cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
+  },
+  // v6, HIPÓTESE: o câmbio ignora o pedido que chega logo depois do início; com a pausa (ATSI), responde em 02
+  pausa: {
+    cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '02', pausaK: 300, sessaoK: true, motorK: false, motorTP20: false,
+    cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
+  },
+  // v6, HIPÓTESE: o câmbio responde num endereço da faixa 18 a 1F e se revela à pergunta para todos (C1 33 F1)
+  funcional: {
+    cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '1C', funcionalK: true, motorK: false, motorTP20: false,
     cambioOBD: false, redeCalada: true, tensaoMv: 12300, motorParado: true, falhasMotor: [],
   },
 };
@@ -296,6 +307,11 @@ function mostrarResultado(r) {
     const onde = k.cabecalho && k.cabecalho !== k.alvo ? `, no endereço ${k.cabecalho}` : '';
     if (k.identificacao) itens.push(`Linha K: ${k.identificacao}${k.protocolo ? ` (${k.protocolo}${onde})` : ''}.`);
     else itens.push(`Linha K: ${k.palavras ? `palavras-chave ${k.palavras} (${k.protocolo}) · ` : ''}${k.erro ?? 'sem resposta'}.`);
+    const b = k.busca;
+    if (b?.achou) {
+      const como = b.achou.cab === 'funcional' ? 'pergunta para todos' : `cabeçalho ${b.achou.cab}`;
+      itens.push(`Busca da v6: respondeu na rodada ${b.achou.rodada} (${como}, pedido ${b.achou.pedido.match(/../g).join(' ')}, pausa de ${b.pausa} ms depois do início).`);
+    } else if (b?.sondas.length) itens.push(`Busca da v6: ${b.sondas.length} pedidos em ${b.rodadas} rodada(s), com pausa depois do início; nenhum respondeu.`);
     if (k.cabecalho) itens.push(`Sessão de diagnóstico (linha K): ${k.sessao ?? 'não abriu'}.`);
     if (k.falhas) itens.push(`Falhas do câmbio (linha K): ${k.falhas.quantidade}.`);
     for (const b of k.blocos) itens.push(`Bloco ${String(b.bloco).padStart(3, '0')} (linha K): ${b.campos.map(campo).join(' · ')}`);
@@ -560,6 +576,8 @@ if (['1', ...Object.keys(DEMOS)].includes(params.get('demo'))) {
   // marcar=1 aperta Marcar aos 3 s do ao vivo do câmbio
   // v5: demo=voyage (o carro real, com o câmbio respondendo no endereço 18: hipótese) e demo=calado (câmbio calado
   // depois do início, como o adaptador novo viu na v4)
+  // v6: demo=pausa (o câmbio só responde com pausa depois do início) e demo=funcional (responde no 1C e se revela
+  // à pergunta para todos); demo=calado passa pela busca inteira e nada responde
   conectar('demo')
     .then(() => (params.get('teste') === '1' ? testarAdaptadorUI() : params.get('auto') === '1' ? lerTudoUI() : null))
     .then(async () => {

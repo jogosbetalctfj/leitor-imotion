@@ -8,6 +8,25 @@ const lista = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', 
 const SIMB = { ok: '✓', nada: '–', pulado: '–', falhou: '✗', alerta: '!', rodando: '…', espera: '○' };
 const num = (x) => (typeof x === 'number' ? x.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : String(x));
 const hex2 = (n) => n.toString(16).toUpperCase().padStart(2, '0');
+const espacar = (cmd) => cmd.match(/../g).join(' ');
+const faixaCambio = (cab) => /^1[89A-F]$/.test(cab ?? '');
+const cabecalhoTxt = (cab) => (cab === 'funcional' ? 'C1 33 F1 (para todos)' : `${cab} no cabeçalho`);
+
+// v6: como a busca achou o câmbio (FATO) e o que isso sugere (INFERÊNCIA).
+function pistaBusca(k) {
+  const b = k.busca.achou;
+  const ped = espacar(b.pedido);
+  const calados = k.busca.sondas.filter((x) => x.rodada <= b.rodada).slice(0, -1).length + (k.sondas?.length ?? 0);
+  const onde = b.cab === 'funcional' ? `à pergunta para todos (cabeçalho C1 33 F1, pedido ${ped}) e se apresentou no endereço ${k.cabecalho}` : `ao pedido ${ped} com ${b.cab} no cabeçalho`;
+  const fato = `Na busca da v6, o câmbio respondeu ${onde}, na rodada ${b.rodada}, com uma pausa de ${k.busca.pausa} ms depois do início. Antes disso, ${calados} pedido(s) ficaram sem resposta.`;
+  let inf;
+  if (b.cab === 'funcional') inf = k.cabecalho === k.alvo ? 'o endereço 02 estava certo; faltava o jeito de chegar a ele (a pausa ou a pergunta para todos).' : `o endereço dele para os pedidos é ${k.cabecalho}, não o ${k.alvo} do início.`;
+  else if (b.cab !== k.alvo) inf = `o endereço dele para os pedidos é ${b.cab}, não o ${k.alvo} do início.`;
+  else if (/^10/.test(b.pedido)) inf = 'ele ignora o testador presente (3E) e só conversa depois de abrir a sessão de diagnóstico.';
+  else if (/^1A/.test(b.pedido) && b.pedido !== '1A9B') inf = `ele não atende a identificação 1A 9B (a da VW), mas atende a ${ped} da norma ISO 14230-3.`;
+  else inf = 'o que mudou desde a v5 foi a pausa depois do início (ATSI): na v5 o 1º pedido saía logo em seguida.';
+  return `${fato} INFERÊNCIA: ${inf} O leitor seguiu desse jeito, e o ao vivo também.`;
+}
 
 const DICAS = {
   'embreagem (posição, atuador, ponto de contato)':
@@ -113,20 +132,31 @@ export function pistas(r) {
   if (k?.protocolo === 'KW1281') {
     p.push(`O câmbio atendeu na linha K${k.baud === 9600 ? ' a 9600' : ''} com o protocolo antigo KW1281, que o ELM327 não fala. Caminho barato: cabo KKL (USB) com o VCDS-Lite num notebook Windows.`);
   } else if (k?.cabecalho) {
-    // v5: respondeu aos pedidos
+    // v5: respondeu aos pedidos; v6: talvez só na busca
+    if (k.busca?.achou) p.push(pistaBusca(k));
     if (k.cabecalho !== k.alvo) {
-      p.push(`O câmbio acorda no endereço ${k.alvo} e só responde aos pedidos no endereço ${k.cabecalho} (o da norma SAE J2178 para câmbio). O kw1281test documenta o mesmo na injeção EDC16 (01 → 10) e no ABS MK60 (03 → 28).`);
+      const faixa = faixaCambio(k.cabecalho) ? ' (na faixa da norma SAE J2178 para câmbio, 18 a 1F)' : '';
+      p.push(`O câmbio acorda no endereço ${k.alvo} e só responde aos pedidos no endereço ${k.cabecalho}${faixa}. O kw1281test documenta o mesmo na injeção EDC16 (01 → 10) e no ABS MK60 (03 → 28).`);
     }
     if (!k.sessao) p.push('O câmbio não abriu a sessão de diagnóstico (nem 10 89 nem 10 81): falhas e blocos podem ter ficado de fora. O log mostra a resposta.');
   } else if (soInicioK(r)) {
     const c = k.conferencia;
+    const b = k.busca;
     const fim = c?.resultado === 'incompleto'
       ? ' Na conferência (ATKW1), o adaptador acusou que o fim do início não veio (o byte que o módulo devolve). INFERÊNCIA: desencontro de tempo entre este adaptador e o módulo; um cabo KKL ou outro adaptador tira a dúvida.'
       : c?.resultado === 'completo'
-        ? ' Na conferência (ATKW1), o início veio completo: o módulo entrou em sessão e mesmo assim ficou calado. INFERÊNCIA: ele espera outro endereço no cabeçalho ou outro jeito de começar; próximo passo é ver o scanner da oficina fazer (escuta com cabo Y).'
+        ? b
+          ? ' Na conferência (ATKW1), o início veio completo: o módulo entrou em sessão e mesmo assim ficou calado.'
+          : ' Na conferência (ATKW1), o início veio completo: o módulo entrou em sessão e mesmo assim ficou calado. INFERÊNCIA: ele espera outro endereço no cabeçalho ou outro jeito de começar; próximo passo é ver o scanner da oficina fazer (escuta com cabo Y).'
         : '';
     const cabs = [...new Set((k.sondas ?? []).map((x) => x.cabecalho))];
-    p.push(`O câmbio (${k.alvo}) respondeu ao início da linha K com as palavras-chave ${k.palavras} (KWP2000): está vivo e ligado ao pino 7 da tomada. Mas não respondeu aos pedidos${cabs.length ? ` (endereços tentados no cabeçalho: ${lista(cabs)})` : ''}.${fim}`);
+    const parou = b && !b.sondas.length ? ' A busca da v6 não chegou aos pedidos: o início falhou na 1ª rodada.' : '';
+    p.push(`O câmbio (${k.alvo}) respondeu ao início da linha K com as palavras-chave ${k.palavras} (KWP2000): está vivo e ligado ao pino 7 da tomada. Mas não respondeu aos pedidos${cabs.length ? ` (endereços tentados no cabeçalho: ${lista(cabs)})` : ''}.${fim}${parou}`);
+    if (b?.sondas.length && !b.achou) {
+      const ends = [...new Set(b.sondas.map((x) => x.cabecalho).filter((x) => x !== 'funcional'))];
+      const pausa = b.semSI ? `uma pausa de ${b.pausa} ms (o adaptador não aceitou o ATSI: a pausa veio depois do 1º pedido)` : `uma pausa de ${b.pausa} ms entre o início e o 1º pedido`;
+      p.push(`A busca da v6 fez ${b.sondas.length} pedidos em ${b.rodadas} rodada(s), cada uma com início novo e ${pausa}: endereços ${lista(ends)}${b.sondas.some((x) => x.cabecalho === 'funcional') ? ', a pergunta para todos (C1 33 F1)' : ''}, a sessão (10 81 e 10 89) e identificações da norma. Nenhum respondeu. INFERÊNCIA: não é o endereço nem a pressa do 1º pedido; sobram o tempo entre os bytes que este adaptador manda (não dá para mudar no ELM327) e algum passo que o scanner da oficina faz e este leitor não. Próximo passo: cabo KKL (USB) com o kw1281test num computador, que controla esses tempos, ou escutar o scanner da oficina com um cabo Y.`);
+    }
   } else if (km?.identificacao && k && !k.identificacao) {
     p.push('A linha K funciona neste carro e com este adaptador (o motor respondeu no endereço 01), mas o câmbio não atendeu nela, nem a 9600: o diagnóstico do câmbio deve ser pela rede CAN (TP2.0). INFERÊNCIA.');
   } else if (km && !km.identificacao && k && !k.identificacao && !k.palavras) {
@@ -313,12 +343,20 @@ export function textoRelatorio(r, log = []) {
     t();
     t('CÂMBIO: LINHA K (início lento no endereço 02, KWP2000)');
     for (const x of k.tentativas ?? []) {
-      t(`- a ${x.baud}: ${x.identificacao ? 'respondeu' : `não respondeu (${x.erro ?? 'sem resposta'})`} · palavras-chave: ${x.palavras ?? 'AUSENTE'}${x.protocolo ? ` (${x.protocolo})` : ''} (ATKW: ${x.kwBruto ?? 'AUSENTE'})`);
+      t(`- a ${x.baud}${x.busca ? ' (busca da v6)' : ''}: ${x.identificacao ? 'respondeu' : `não respondeu (${x.erro ?? 'sem resposta'})`} · palavras-chave: ${x.palavras ?? 'AUSENTE'}${x.protocolo ? ` (${x.protocolo})` : ''} (ATKW: ${x.kwBruto ?? 'AUSENTE'})`);
     }
     t(`- início: ${k.iniciou ? 'sim' : 'não'} · palavras-chave: ${k.palavras ?? 'AUSENTE'}${k.protocolo ? ` (${k.protocolo})` : ''}`);
     for (const x of k.sondas ?? []) t(`- sonda ${x.pedido} com ${x.cabecalho} no cabeçalho → ${x.resposta}`);
     if (k.sondas?.length) t(`- endereço que respondeu: ${k.cabecalho ? `${k.cabecalho}${k.cabecalho !== k.alvo ? ` (acorda em ${k.alvo})` : ''}` : 'nenhum'}`);
     if (k.conferencia) t(`- conferência do início (ATKW1): ${{ completo: 'completo', incompleto: 'o fim do início não veio', 'sem resposta': 'sem resposta' }[k.conferencia.resultado]} (${String(k.conferencia.bruto).replace(/\n/g, ' | ').slice(0, 120)})`);
+    const b = k.busca;
+    if (b) {
+      const extra = b.semSI ? ' (adaptador sem ATSI: pausa depois do 1º pedido)' : b.siFalhou ? ` (ATSI: ${String(b.siFalhou).replace(/\n/g, ' | ').slice(0, 60)}; início pelo 1º pedido)` : '';
+      const fim = b.achou ? `respondeu na rodada ${b.achou.rodada}: ${cabecalhoTxt(b.achou.cab)}, pedido ${espacar(b.achou.pedido)}` : 'nenhuma resposta';
+      t(`- busca da v6: ${b.rodadas} rodada(s), pausa de ${b.pausa} ms depois do início${extra} → ${fim}`);
+      for (const x of b.sondas) t(`  - rodada ${x.rodada}: ${x.pedido} com ${cabecalhoTxt(x.cabecalho)} → ${x.resposta}`);
+    }
+    if (k.outraId) t(`- identificação pela ${k.outraId.pedido}: ${k.outraId.texto || 'AUSENTE'} (${k.outraId.bruto})`);
     t(`- identificação: ${k.identificacao ?? 'AUSENTE'}`);
     if (k.cabecalho) t(`- sessão: ${k.sessao ?? 'AUSENTE'}`);
     if (k.falhas) {

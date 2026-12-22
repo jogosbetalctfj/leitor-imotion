@@ -32,8 +32,10 @@ test('gravação, codificação, atuadores, segurança e programação são bloq
 
 test('comandos perigosos do próprio adaptador são bloqueados', () => {
   for (const c of ['ATPP 0C SV 23', 'ATPP0CON', 'AT@3 ABC', 'ATBRD 23', 'ATWM 81 10 F1 3E', 'ATWM8202F13E', 'ATXYZ']) barra(c, 'obd');
-  // escuta só passiva e linha K só com câmbio (02) ou motor (01)
-  for (const c of ['ATMR 10', 'ATMT 10', 'ATCSM0', 'ATIIA33', 'ATIIA10', 'ATIIA2', 'ATSW00', 'ATFI', 'ATSI']) barra(c, 'obd');
+  // escuta só passiva e linha K só com câmbio (02) ou motor (01). v6: o ATSI passou a valer (é o mesmo início
+  // lento que o 1º pedido já fazia, no endereço do ATIIA, que continua limitado a 01 e 02); o início rápido
+  // (ATFI) continua fora: o kw1281test avisa que há módulo VW que não deve recebê-lo.
+  for (const c of ['ATMR 10', 'ATMT 10', 'ATCSM0', 'ATIIA33', 'ATIIA10', 'ATIIA2', 'ATSW00', 'ATFI']) barra(c, 'obd');
 });
 
 test('canal TP2.0 só com o câmbio (02) e o motor (01), no formato exato', () => {
