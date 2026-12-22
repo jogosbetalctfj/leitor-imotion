@@ -43,6 +43,7 @@ const DEMOS = {
   marelli: {
     cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '1A', falhasK: '1800FF00', blocosK: 'marelli', falhasVivoK: true, motorK: false,
     motorTP20: false, cambioOBD: false, redeCalada: true, tensaoMv: 12200, falhasMotor: [],
+    idK: '0C3927735D  2003MARELLI C348V SQ200', // v7.2: a identificação do câmbio real (o site sugere os blocos dele)
   },
   // v6, HIPÓTESE: o câmbio responde num endereço da faixa 18 a 1F e se revela à pergunta para todos (C1 33 F1)
   funcional: {
@@ -498,10 +499,12 @@ function desenharChips(fonte, travado) {
   const pedidos = lerListaBlocos(lista.value) ?? fonte.blocos;
   const escolhidos = pedidos.filter((n) => fonte.disponiveis.includes(n));
   const fora = pedidos.filter((n) => !fonte.disponiveis.includes(n));
-  const chave = `${fonte.disponiveis.join(',')}|${pedidos.join(',')}|${travado}`;
+  const chave = `${fonte.perfil}|${fonte.disponiveis.join(',')}|${pedidos.join(',')}|${travado}`;
   if (chave === chipsDesenhados) return;
   chipsDesenhados = chave;
-  $('blocos-existem').textContent = `Responderam no "Ler tudo": ${fonte.disponiveis.length} blocos. Escolhidos: ${escolhidos.length} de até ${MAX_BLOCOS_VIVO}.${fora.length ? ` Ficam de fora (não responderam): ${fora.join(', ')}.` : ''}`;
+  // v7.2: quando o câmbio é conhecido, o site diz que a sugestão é a dele
+  const perfil = fonte.perfil ? `Sugestão para este câmbio (${fonte.perfil}): ${fonte.blocos.join(', ')}. ` : '';
+  $('blocos-existem').textContent = `${perfil}Responderam no "Ler tudo": ${fonte.disponiveis.length} blocos. Escolhidos: ${escolhidos.length} de até ${MAX_BLOCOS_VIVO}.${fora.length ? ` Ficam de fora (não responderam): ${fora.join(', ')}.` : ''}`;
   $('blocos-chips').replaceChildren(
     ...fonte.disponiveis.map((n) => {
       const b = el('button', escolhidos.includes(n) ? 'chip ligado' : 'chip', String(n));

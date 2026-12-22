@@ -47,6 +47,18 @@ Os passos que dependem de um comando fingido são pulados, com o motivo escrito.
 
 O botão **Marcar** põe na linha do tempo o momento em que aparece "Falha no sistema" no painel. A linha do tempo vai para o relatório e para uma planilha (CSV). Só pedidos de leitura: sessão padrão (10 89), identificação (1A 9B) e blocos (21 xx), os mesmos do "Ler tudo".
 
+## Versão 7.2: o estado de cada falha e os blocos do câmbio Marelli
+
+No 8º teste real (22/12/2026, 22:06 UTC, versão 7.1) a P175D passou de estado 20 para E0 logo depois da "Falha no sistema" no painel; a P0810 (21) e a P060A (25) ficaram iguais. O ao vivo usou a escolha automática e deixou de fora a pressão e os blocos que podem ser a posição da embreagem. A versão 7.2, só leitura como as outras:
+
+| O quê | Como |
+|---|---|
+| Estado em palavras | Pela norma ISO 14230-3, os bits 6 e 5 do estado dizem a situação: 00 sem falha, 01 guardada, 10 pendente, 11 presente agora (a mesma leitura da biblioteca ecu_diagnostics). O bit 7 é o do aviso. Ex.: "P175D (estado E0: presente agora, aviso ligado)". Os bits 0 a 4 dependem do fabricante e ficam sem tradução. |
+| Resumo do ao vivo | O relatório diz qual falha mudou de estado, entre quais releituras e com qual marca no meio. Falha que passou a "presente agora" vira pista: é a que acontece na hora. |
+| Blocos do Marelli C348V | Quando a identificação é a do câmbio Marelli do I-Motion (peça 0C3 927 735), o site sugere 5, 7, 8, 10, 11, 22, 26 e 28: rotação e alavanca, pressão, correntes, números que podem ser a posição da embreagem e rotações (INFERÊNCIA sobre o que cada bloco mostra). Os outros câmbios seguem com a escolha automática. A pessoa ainda pode trocar. |
+
+Demonstração: `?demo=marelli&auto=1` (identificação do câmbio real; P175D passa a presente 1 s depois do 1º engate, os outros estados como no carro).
+
 ## Versão 7.1: falhas e tensão relidas durante o ao vivo
 
 No teste real da versão 7 (22/12/2026, 21:25 UTC) o câmbio deu a memória de falhas pelo pedido 18 00 FF 00: P060A, P0810 e P175D. No ao vivo, a "Falha no sistema" apareceu 3 a 6 s depois de cada engate (D e R), sem nada mudar nos blocos 4 a 9. A versão 7.1, só leitura como as outras:

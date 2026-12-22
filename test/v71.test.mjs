@@ -28,8 +28,8 @@ async function ler(opcoes) {
 const enviados = (elm, desde = 0) => elm.log.slice(desde).filter((e) => e.dir === '>').map((e) => e.texto);
 const semBloqueio = (elm) => assert.ok(!elm.log.some((e) => e.dir === 'x'), 'nenhum comando foi barrado pela trava');
 
-test('versão 7.1', () => {
-  assert.equal(L.VERSAO, '7.1');
+test('versão 7.1 ou mais nova', () => {
+  assert.ok(Number(L.VERSAO) >= 7.1, L.VERSAO);
 });
 
 test('ao vivo: sabe com que pedido reler as falhas (o que funcionou no "Ler tudo")', async () => {
@@ -48,6 +48,7 @@ test('ao vivo: relê falhas e tensão entre as voltas; a mudança de estado entr
   const f = G.fonteAoVivo(r);
   f.blocos = [4, 7];
   t.inicio = Date.now() - 3500; // alavanca da demonstração em N, meio segundo antes de ir para D
+  t.engatouEm = null; // v7.2: a demonstração ainda não engatou (a P175D fica presente 1 s depois do 1º engate)
   const desde = elm.log.length;
   const extras = [];
   const vivo = G.criarAoVivoBlocos(elm, f, { intervaloExtras: 0.2, aoExtra: (x) => extras.push(x) });
@@ -62,8 +63,9 @@ test('ao vivo: relê falhas e tensão entre as voltas; a mudança de estado entr
   assert.ok(!e.some((c) => /^14/.test(c)), 'nada de apagar falhas');
   assert.ok(vivo.leiturasFalhas.length >= 2);
   const falhas = vivo.mudancas.filter((m) => m.falhas !== undefined).map((m) => m.falhas);
-  assert.ok(falhas.includes('P060A (estado 20) · P0810 (estado 20) · P175D (estado 20)'), falhas.join(' | '));
-  assert.ok(falhas.includes('P060A (estado 20) · P0810 (estado 21) · P175D (estado 21)'), 'o estado mudou ao engatar');
+  // v7.2: o estado vem também em palavras, e a demonstração segue o 8º teste (P175D de 20 para E0 depois do engate)
+  assert.ok(falhas.includes('P060A (estado 25: guardada) · P0810 (estado 21: guardada) · P175D (estado 20: guardada)'), falhas.join(' | '));
+  assert.ok(falhas.includes('P060A (estado 25: guardada) · P0810 (estado 21: guardada) · P175D (estado E0: presente agora, aviso ligado)'), 'o estado mudou ao engatar');
   assert.ok(vivo.tensoes.length >= 1 && vivo.tensoes.every((x) => x.v > 10 && x.v < 16), JSON.stringify(vivo.tensoes));
   assert.ok(vivo.mudancas.some((m) => m.tensao !== undefined), 'a 1ª tensão entra na linha do tempo');
   assert.ok(extras.some((x) => x.falhas && x.tensao), 'a tela recebe falhas e tensão');

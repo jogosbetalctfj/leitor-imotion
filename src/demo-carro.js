@@ -68,15 +68,18 @@ export class TransporteDemo {
     corta = [], falhasMotor = [[0x07, 0x00]], semRedeCambio = false,
     redeCalada = false, motorTP20 = true, kbK = [0xef, 0x8f], cabecalhoK = '02', sessaoK = false, inicioIncompletoK = false,
     tensaoMv = null, motorParado = false, pausaK = 0, funcionalK = false, exigeSessaoK = false,
-    semSIK = false, siErroK = false, falhasK = '1802FF00', blocosK = null, falhasVivoK = false,
+    semSIK = false, siErroK = false, falhasK = '1802FF00', blocosK = null, falhasVivoK = false, idK = null,
   } = {}) {
     this.semRedeCambio = semRedeCambio;
     Object.assign(this, { redeCalada, motorTP20, kbK, cabecalhoK, sessaoK, inicioIncompletoK, tensaoMv, motorParado });
     Object.assign(this, { pausaK, funcionalK, exigeSessaoK, semSIK, siErroK });
     // v7: o único pedido de falhas que o módulo aceita (os outros de leitura dão 7F xx 12) e o jeito dos blocos
     Object.assign(this, { falhasK, blocosK });
-    // v7.1: as 3 falhas do câmbio real (P060A, P0810, P175D), com o estado inventado mudando quando engata
+    // v7.1: as 3 falhas do câmbio real (P060A, P0810, P175D). v7.2: com os estados do 8º teste (ver _kwp)
     this.falhasVivoK = falhasVivoK;
+    this.engatouEm = null; // v7.2: quando a demonstração engatou a 1ª vez (a P175D fica presente depois disso)
+    // v7.2: a identificação do câmbio (texto da 1A 9B); null = a da demonstração
+    this.idK = idK;
     this.cambioOBD = cambioOBD;
     this.corta = new Set(corta);
     this.falhasMotor = falhasMotor;
@@ -385,17 +388,20 @@ export class TransporteDemo {
 
   _kwp(k, modulo = 0x02) {
     const chave = k.map(hex2).join('');
+    if (this.falhasVivoK && this.engatouEm === null && this._vivo().marcha !== 0) this.engatouEm = Date.now();
     if (chave === '1089') return [0x50, 0x89];
     if (chave === '1A9B') {
-      const txt = modulo === 0x01 ? 'DEMO-000-001 MOTOR DEMO    H00 0000' : 'DEMO-000-000 CAMBIO DEMO   H00 0000';
+      const txt = modulo === 0x01 ? 'DEMO-000-001 MOTOR DEMO    H00 0000' : this.idK ?? 'DEMO-000-000 CAMBIO DEMO   H00 0000';
       return [0x5a, 0x9b, ...bytesDe(txt), 0x00, 0x00];
     }
     // v7: falhas só pelo formato que este módulo aceita; resposta positiva = serviço + 0x40 (58, 57 ou 53)
     if ([0x18, 0x17, 0x13].includes(k[0])) {
       if (chave !== this.falhasK) return [0x7f, k[0], 0x12];
       if (this.falhasVivoK) {
-        const e = this._vivo().marcha !== 0 ? 0x21 : 0x20; // inventado: o estado muda com a marcha engatada
-        return [k[0] + 0x40, 0x03, 0x06, 0x0a, 0x20, 0x08, 0x10, e, 0x17, 0x5d, e];
+        // v7.2: como no 8º teste (22/12/2026): P060A (25) e P0810 (21) só guardadas; a P175D guardada (20) até o
+        // engate e presente (E0) depois. No carro ela virou E0 uns 4 s depois do engate; aqui, 1 s.
+        const e = this.engatouEm !== null && Date.now() - this.engatouEm >= 1000 ? 0xe0 : 0x20;
+        return [k[0] + 0x40, 0x03, 0x06, 0x0a, 0x25, 0x08, 0x10, 0x21, 0x17, 0x5d, e];
       }
       return [k[0] + 0x40, 0x01, 0x17, 0x5f, 0x24];
     }

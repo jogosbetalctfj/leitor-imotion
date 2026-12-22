@@ -1,7 +1,8 @@
 // Relatório em texto para colar na conversa com o Claude, e as pistas (INFERÊNCIA).
 import { descrever, familia } from './codigos.js';
 import { comprovado, fingidos } from './adaptador.js';
-import { linhasAoVivo } from './gravacao.js';
+import { linhasAoVivo, mudancasDeFalhas } from './gravacao.js';
+import { estadoKWP } from './protocolo.js';
 
 const lista = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} e ${xs[xs.length - 1]}`);
 
@@ -11,6 +12,12 @@ const hex2 = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 const espacar = (cmd) => cmd.match(/../g).join(' ');
 const faixaCambio = (cab) => /^1[89A-F]$/.test(cab ?? '');
 const cabecalhoTxt = (cab) => (cab === 'funcional' ? 'C1 33 F1 (para todos)' : `${cab} no cabeçalho`);
+
+// v7.2: o estado das falhas em KWP2000 (ver estadoKWP em protocolo.js)
+const LEGENDA_ESTADO = 'estado pela norma ISO 14230-3: guardada = aconteceu antes; presente agora = acontecendo na hora da leitura';
+const comEstado = (st) => (st === null ? '' : `${st} (${estadoKWP(st)?.texto ?? 'sem tradução'})`);
+const textoMudancaFalha = (x) =>
+  x.de === null ? `apareceu com ${comEstado(x.para)}` : x.para === null ? `sumiu (era ${comEstado(x.de)})` : `de ${comEstado(x.de)} para ${comEstado(x.para)}`;
 
 // v6: como a busca achou o câmbio (FATO) e o que isso sugere (INFERÊNCIA).
 function pistaBusca(k) {
@@ -81,6 +88,13 @@ export function pistas(r) {
   }
   const codigos = codigosLidos(r);
   for (const f of new Set(codigos.map(familia).filter(Boolean))) if (DICAS[f]) p.push(DICAS[f]);
+  // v7.2: a falha que passou a "presente agora" no ao vivo é a que acontece na hora (as só guardadas são de antes)
+  const vb = r.cambioAoVivoBlocos;
+  for (const x of mudancasDeFalhas(vb?.leiturasFalhas, vb?.mudancas)) {
+    if (!estadoKWP(x.para)?.presente || estadoKWP(x.de)?.presente) continue;
+    const marca = x.marcas.length ? `, junto da marca dos ${num(x.marcas[0])} s` : '';
+    p.push(`No ao vivo, a ${x.sae} passou a presente agora (estado ${x.para}) entre ${num(x.entre[0])} s e ${num(x.entre[1])} s${marca}: é a falha que acontece na hora. As que continuaram só guardadas aconteceram antes.`);
+  }
 
   // O próprio adaptador: o que ele finge muda o valor de cada teste
   const ta = r.testeAdaptador;
@@ -321,9 +335,10 @@ export function textoRelatorio(r, log = []) {
       t(`- identificação: ${c.identificacao?.texto ?? 'AUSENTE'}`);
       if (c.falhas) {
         t(`- falhas: ${c.falhas.quantidade}`);
+        if (c.falhas.lista.some((f) => f.estado)) t(`  (${LEGENDA_ESTADO})`);
         for (const f of c.falhas.lista) {
           const vag = f.vag ? ` · VAG ${f.vag}${f.vagP ? ` → ${f.vagP}` : ''} (a conferir)` : '';
-          t(`  - ${linhaFalha(f.sae, ` (bytes ${f.bytes}, status ${f.status}${vag})`)}`);
+          t(`  - ${linhaFalha(f.sae, ` (bytes ${f.bytes}, status ${f.status}${f.estado ? `: ${f.estado}` : ''}${vag})`)}`);
         }
       } else t('- falhas: AUSENTE');
       for (const b of c.blocos) t(`- bloco ${String(b.bloco).padStart(3, '0')}: ${b.campos.map(campoBloco).join(' · ')}`);
@@ -369,9 +384,10 @@ export function textoRelatorio(r, log = []) {
     if (k.cabecalho) t(`- sessão: ${k.sessao ?? 'AUSENTE'}`);
     if (k.falhas) {
       t(`- falhas: ${k.falhas.quantidade}${k.falhas.pedido && k.falhas.pedido !== '18 02 FF 00' ? ` (lidas pelo pedido ${k.falhas.pedido})` : ''}`);
+      if (k.falhas.lista.some((f) => f.estado)) t(`  (${LEGENDA_ESTADO})`);
       for (const f of k.falhas.lista) {
         const vag = f.vag ? ` · VAG ${f.vag}${f.vagP ? ` → ${f.vagP}` : ''} (a conferir)` : '';
-        t(`  - ${linhaFalha(f.sae, ` (bytes ${f.bytes}, status ${f.status}${vag})`)}`);
+        t(`  - ${linhaFalha(f.sae, ` (bytes ${f.bytes}, status ${f.status}${f.estado ? `: ${f.estado}` : ''}${vag})`)}`);
       }
     } else if (k.identificacao) t('- falhas: AUSENTE');
     for (const b of k.blocos) t(`- bloco ${String(b.bloco).padStart(3, '0')}: ${b.campos.map(campoBloco).join(' · ')}`);
@@ -398,6 +414,15 @@ export function textoRelatorio(r, log = []) {
     if (vb.pedidoFalhas) {
       t(`- falhas relidas a cada 5 s pelo pedido ${vb.pedidoFalhas.match(/../g).join(' ')}: ${vb.leiturasFalhas?.length ?? 0} leitura(s); cada mudança de falha ou de estado aparece como FALHAS`);
     } else if (vb.leiturasFalhas) t('- falhas: não relidas (o "Ler tudo" não conseguiu ler a memória de falhas)');
+    // v7.2: o resumo do que mudou nas falhas (o detalhe continua nas linhas FALHAS)
+    if ((vb.leiturasFalhas ?? []).filter((l) => l.bruto).length >= 2) {
+      const mf = mudancasDeFalhas(vb.leiturasFalhas, vb.mudancas);
+      if (!mf.length) t('- nenhuma falha mudou de estado durante o ao vivo');
+      for (const x of mf) {
+        const marca = x.marcas.length ? ` (marca aos ${x.marcas.map(num).join(' e ')} s)` : '';
+        t(`- falha que mudou: ${x.sae}, ${textoMudancaFalha(x)}, entre ${num(x.entre[0])} s e ${num(x.entre[1])} s${marca}`);
+      }
+    }
     if (vb.tensoes?.length) {
       const vs = vb.tensoes.map((x) => x.v);
       t(`- tensão na tomada (ATRV, a cada 5 s): de ${num(Math.min(...vs))} V a ${num(Math.max(...vs))} V em ${vs.length} leitura(s)`);

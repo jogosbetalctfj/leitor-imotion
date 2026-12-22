@@ -263,8 +263,24 @@ export function lerBlocoKWP(msg) {
   return { bloco: msg[1], campos };
 }
 
+// v7.2: o estado (status) de uma falha em KWP2000 (ISO 14230-3). Os bits 6 e 5 dizem a situação: 00 sem falha,
+// 01 guardada, 10 pendente, 11 presente agora (a mesma leitura da biblioteca ecu_diagnostics, from_kwp_status).
+// O bit 7 é o do aviso. Conferido no carro em 22/12/2026: no câmbio Marelli do Voyage, a P175D passou de 20
+// (guardada) para E0 (presente agora, bit 7 ligado) logo depois da "Falha no sistema" no painel.
+// Os bits 0 a 4 (o tipo do defeito) dependem do fabricante: ficam sem tradução.
+export const SITUACOES_KWP = ['sem falha', 'guardada', 'pendente', 'presente agora'];
+export function estadoKWP(status) {
+  const b = typeof status === 'number' ? status : /^[0-9A-F]{2}$/i.test(String(status ?? '')) ? parseInt(status, 16) : NaN;
+  if (!Number.isInteger(b) || b < 0 || b > 0xff) return null;
+  const n = (b >> 5) & 3;
+  const aviso = (b & 0x80) !== 0;
+  const situacao = SITUACOES_KWP[n];
+  return { situacao, presente: n === 3, aviso, texto: aviso ? `${situacao}, aviso ligado` : situacao };
+}
+
 // Falhas em KWP2000: 58 (por status, serviço 18) e 57 (estado, serviço 17) = quantidade e, para cada uma,
 // 2 bytes do código + 1 de status. 53 (serviço 13): o tamanho diz se vem status (3 bytes) ou não (2).
+// v7.2: cada falha com status traz também o estado em palavras (estado: 'guardada', 'presente agora'...).
 export function lerDTCsKWP(msg) {
   if (![0x58, 0x57, 0x53].includes(msg?.[0])) return [];
   const resto = msg.length - 2;
@@ -280,6 +296,7 @@ export function lerDTCsKWP(msg) {
     lista.push({
       bytes: hexBytes([msg[i], msg[i + 1]]),
       status: hex2(msg[i + 2]),
+      estado: estadoKWP(msg[i + 2]).texto,
       sae: codigoDTC(msg[i], msg[i + 1]),
       vag: v >= 16384 ? v : null,
       vagP: vagParaP(v),

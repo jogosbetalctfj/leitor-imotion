@@ -56,7 +56,29 @@ export function escolherBlocos(blocos, max = SUGESTAO_BLOCOS_VIVO) {
   pegar(() => 1, max); // nada com fórmula: os primeiros, em ordem
   return fica.sort((x, y) => x - y);
 }
-const escolher = (blocos) => escolherBlocos(blocos);
+
+// v7.2: blocos sugeridos para câmbios conhecidos, pela identificação lida no "Ler tudo". Valem só os que
+// responderam; com menos de 3 deles, fica a escolha automática. A pessoa continua podendo trocar.
+// Marelli C348V (I-Motion, peça 0C3 927 735): nos testes de 22/12/2026, a escolha automática deixou de fora a
+// pressão e os blocos com números e rotações que podem ser a posição da embreagem e o eixo do câmbio (INFERÊNCIA).
+export const PERFIS_BLOCOS = [
+  {
+    nome: 'Magneti Marelli C348V (I-Motion)',
+    casa: /0C3927735|MARELLIC348V/,
+    blocos: [5, 7, 8, 10, 11, 22, 26, 28],
+    porque: 'rotação e alavanca (5), pressão (7), correntes (8), números que podem ser a posição da embreagem (10, 11, 28) e rotações (22, 26)',
+  },
+];
+export function perfilDoModulo(identificacao) {
+  const id = String(identificacao ?? '').replace(/\s+/g, '').toUpperCase();
+  return id ? PERFIS_BLOCOS.find((p) => p.casa.test(id)) ?? null : null;
+}
+function sugerirBlocos(blocos, identificacao) {
+  const p = perfilDoModulo(identificacao);
+  const existem = blocos.map((b) => b.bloco);
+  const doPerfil = p ? p.blocos.filter((n) => existem.includes(n)) : [];
+  return doPerfil.length >= 3 ? { blocos: doPerfil, perfil: p.nome } : { blocos: escolherBlocos(blocos), perfil: null };
+}
 
 // v7: a lista que a pessoa digitou ("2, 5, 7"): números de 1 a 255, sem repetir, até 8 (v7.1). null = nada válido.
 export function lerListaBlocos(texto, max = MAX_BLOCOS_VIVO) {
@@ -83,16 +105,18 @@ export function fonteAoVivo(r) {
     return { tipo: 'rede', modo: modoEscuta(r), texto: 'pela rede: o que o câmbio manda ao painel (0x440/0x540)' };
   }
   if (r.tp20?.abriu && r.tp20.blocos?.length) {
+    const sug = sugerirBlocos(r.tp20.blocos, r.tp20.identificacao?.texto);
     return {
-      tipo: 'tp20', blocos: escolher(r.tp20.blocos), disponiveis: r.tp20.blocos.map((b) => b.bloco),
+      tipo: 'tp20', blocos: sug.blocos, perfil: sug.perfil, disponiveis: r.tp20.blocos.map((b) => b.bloco),
       pedidoFalhas: r.tp20.falhas ? '1802FF00' : null, // v7.1: o pedido que leu as falhas no "Ler tudo"
       texto: 'pelo diagnóstico (TP2.0): blocos de medição do câmbio',
     };
   }
   if (r.linhaK?.cabecalho && r.linhaK.blocos?.length) {
     const k = r.linhaK;
+    const sug = sugerirBlocos(k.blocos, k.identificacao);
     return {
-      tipo: 'linhaK', baud: k.baud === 9600 ? 96 : 10, blocos: escolher(k.blocos), disponiveis: k.blocos.map((b) => b.bloco),
+      tipo: 'linhaK', baud: k.baud === 9600 ? 96 : 10, blocos: sug.blocos, perfil: sug.perfil, disponiveis: k.blocos.map((b) => b.bloco),
       // v5: o endereço a que o câmbio respondeu e a sessão que ele aceitou no "Ler tudo"
       cabecalho: k.cabecalho, sessao: k.sessaoPedido ?? null,
       // v7.1: o pedido que leu as falhas no "Ler tudo" (18 00 FF 00 no câmbio Marelli), para reler no ao vivo
@@ -120,11 +144,34 @@ export function fonteAoVivo(r) {
 // na tomada (ATRV). Cada mudança entra na linha do tempo, junto das marcas: mostra qual falha muda de estado na
 // hora da "Falha no sistema" e se a tensão cai. Só leitura, como o resto.
 export const INTERVALO_EXTRAS_S = 5;
+// v7.2: com o estado em palavras (ISO 14230-3): "P175D (estado E0: presente agora, aviso ligado)".
 export const textoFalhasKWP = (msg) => {
   const l = lerDTCsKWP(msg);
-  return l.length ? l.map((d) => `${d.sae} (estado ${d.status})`).join(' · ') : 'nenhuma';
+  return l.length ? l.map((d) => `${d.sae} (estado ${d.status}${d.estado ? `: ${d.estado}` : ''})`).join(' · ') : 'nenhuma';
 };
 const bytesDoHex = (h) => (h.match(/[0-9A-F]{2}/gi) ?? []).map((x) => parseInt(x, 16));
+
+// v7.2: que falha mudou de estado no ao vivo, comparando cada releitura com a anterior (pelos bytes crus), e as
+// marcas que a pessoa pôs entre as duas leituras. de/para = status cru (null = a falha não estava na leitura).
+export function mudancasDeFalhas(leituras = [], mudancas = []) {
+  const out = [];
+  let antes = null;
+  for (const l of leituras ?? []) {
+    if (!l?.bruto) continue; // sem os bytes crus não dá para comparar
+    const agora = new Map(lerDTCsKWP(bytesDoHex(l.bruto)).map((d) => [d.sae, d.status]));
+    if (antes) {
+      for (const sae of new Set([...antes.mapa.keys(), ...agora.keys()])) {
+        const de = antes.mapa.get(sae) ?? null;
+        const para = agora.get(sae) ?? null;
+        if (de === para) continue;
+        const marcas = mudancas.filter((m) => m.marca && m.s > antes.s && m.s <= l.s).map((m) => m.s);
+        out.push({ sae, de, para, entre: [antes.s, l.s], marcas });
+      }
+    }
+    antes = { s: l.s, mapa: agora };
+  }
+  return out;
+}
 const voltsDe = (txt) => {
   const m = /(\d+(?:[.,]\d+)?)\s*V/i.exec(String(txt ?? ''));
   return m ? Number(m[1].replace(',', '.')) : null;
