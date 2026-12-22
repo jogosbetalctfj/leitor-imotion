@@ -61,14 +61,14 @@ test('queixa de câmbio: avisa que a leitura é só do motor e aponta para o lei
   const semMarca = await aviso('limpo'); // a central não disse a marca: pode ser um
   assert.equal(semMarca.leitor, true);
   assert.equal(semMarca.titulo, 'O defeito do câmbio não aparece nesta leitura');
-  assert.match(semMarca.texto, /^Ela é só do motor\. Para Volkswagen I-Motion.*Só testar o adaptador/);
+  assert.match(semMarca.texto, /^Ela é só do motor\. Para Volkswagen I.Motion.*Só testar o adaptador/);
   const vw = await aviso('cambio'); // aqui o câmbio respondeu, e as falhas básicas dele estão na lista
   assert.equal(vw.leitor, true);
   assert.equal(vw.titulo, 'Do câmbio, esta leitura só traz o básico');
-  assert.match(vw.texto, /^Os detalhes ficam no módulo dele\. Para Volkswagen I-Motion/);
+  assert.match(vw.texto, /^Os detalhes ficam no módulo dele\. Para Volkswagen I.Motion/);
   const outro = await aviso('falhando'); // Chevrolet
   assert.equal(outro.leitor, false);
-  assert.ok(/só do motor/.test(outro.texto) && !/I-Motion/.test(outro.texto));
+  assert.ok(/só do motor/.test(outro.texto) && !/I.Motion/.test(outro.texto));
 });
 
 test('carro a gás com o câmbio ruim: ter o kit não quer dizer que estava no gás', async () => {

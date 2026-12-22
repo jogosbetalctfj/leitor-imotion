@@ -75,7 +75,7 @@ const cambioRespondeu = (r) => r.modulos.some((id) => CAMBIO.test(id));
 export const foraDoAlcance = (r) => [cambioRespondeu(r) ? 'detalhes do câmbio' : 'câmbio', 'ABS', 'airbag', 'painel'];
 
 // Carro que veio pelo câmbio pode sair desta leitura sem falha nenhuma. O I-Motion, câmbio da Volkswagen, tem leitor próprio neste site.
-// null: a queixa é outra. leitor: mostrar o caminho até ele, também quando a central não disse a marca.
+// null: a queixa é outra. leitor: mostrar o caminho até ele, também quando a central não disse a marca. \u2011 é o hífen que não quebra a linha.
 export function avisoDoCambio({ queixas, leitura: r }) {
   if (!queixas.includes(NO_CAMBIO)) return null;
   const marca = r.carro?.marca;
@@ -84,7 +84,7 @@ export function avisoDoCambio({ queixas, leitura: r }) {
     ? ['Do câmbio, esta leitura só traz o básico', 'Os detalhes ficam no módulo dele.']
     : ['O defeito do câmbio não aparece nesta leitura', 'Ela é só do motor.'];
   const saida = leitor
-    ? 'Para Volkswagen I-Motion, este site tem um leitor do câmbio. Comece nele por "Só testar o adaptador": nem todo adaptador lê o câmbio.'
+    ? 'Para Volkswagen I\u2011Motion, este site tem um leitor do câmbio. Comece nele por "Só testar o adaptador": nem todo adaptador lê o câmbio.'
     : 'Câmbio automático ou automatizado pede um scanner que leia o módulo dele.';
   return { titulo, texto: `${porque} ${saida}`, leitor };
 }
