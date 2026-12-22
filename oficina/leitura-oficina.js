@@ -11,7 +11,7 @@ import { ligarCarro } from '../src/leitura.js';
 import { ascii, codigoDTC, ehCAN, hex2, lerDTCs, lerStatus, mensagens } from '../src/protocolo.js';
 import { descartarChassi, marcaEAno } from './chassi.js';
 
-export const VERSAO = 'ensaio 2';
+export const VERSAO = 'ensaio 3';
 export const PASSOS = ['Falando com o adaptador', 'Chamando o carro', 'Lendo as falhas', 'Lendo o retrato da falha', 'Lendo os sensores'];
 
 const porcento = (a) => (a * 100) / 255;
@@ -119,7 +119,7 @@ async function tentar(elm, cmd, timeout) {
 }
 
 // O adaptador vivo sempre diz alguma coisa, nem que seja NO DATA. Dois silêncios seguidos no meio da leitura = a ligação caiu.
-function pedirComVigia(elm, protocolo) {
+export function pedirComVigia(elm, protocolo) {
   let mudo = 0;
   return async (cmd) => {
     try {
@@ -134,7 +134,7 @@ function pedirComVigia(elm, protocolo) {
 }
 
 // O adaptador está vivo? Pergunta duas vezes antes de dizer que ele está mudo (até 8 s).
-async function acordarAdaptador(elm) {
+export async function acordarAdaptador(elm) {
   const a = (await tentar(elm, 'ATZ', 5000)) || (await tentar(elm, 'ATI', 3000));
   if (!a) return null;
   for (const c of ['ATE0', 'ATL0', 'ATS1', 'ATH1', 'ATAT1']) await tentar(elm, c);

@@ -35,6 +35,14 @@ export const CARROS = {
       pids: { ...MOTOR_QUENTE, 0x0c: rpm(0), 0x04: pct(0), 0x05: graus(28), 0x0b: [101], 0x42: volts(12.4), 0x03: [0x01, 0x00], 0x1f: n16(0) },
     }],
   },
+  // motor frio: esquenta 4 °C a cada pergunta, para ver a página esperando
+  frio: {
+    proto: '6', tensao: 14.1,
+    modulos: [{
+      id: '7E8', chassi: '9BFTESTEXGX123456', central: 'SIMULADA-05 0046', luz: false, confirmadas: [], pendentes: [], permanentes: null, status: [0x07, 0x65, 0x61], retrato: null,
+      pids: { ...MOTOR_QUENTE, 0x03: (c) => [c.agua < 60 ? 1 : 2, 0], 0x05: (c) => graus((c.agua = Math.min(92, (c.agua ?? 42) + 4))), 0x07: ajuste(7.8), 0x0c: rpm(960) },
+    }],
+  },
   // memória apagada há 12 km: nenhum código, e quase nenhum teste interno rodou
   apagado: {
     proto: '6', tensao: 14.2,
@@ -155,7 +163,8 @@ export class CarroOficina extends TransporteDemo {
         const mapa = mapaDePids({ ...m.pids, 0x01: [] }, pid);
         return mapa ? [[r, pid, ...mapa]] : [];
       }
-      return m.pids[pid] ? [[r, pid, ...m.pids[pid]]] : [];
+      const v = m.pids[pid];
+      return v ? [[r, pid, ...(typeof v === 'function' ? v(this) : v)]] : [];
     }
     if (modo === 0x02) {
       if (pid === 0x02) return [[r, pid, quadro, ...(m.retrato ? bytesDoCodigo(m.retrato.codigo) : [0, 0])]];

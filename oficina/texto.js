@@ -24,13 +24,35 @@ export function valor({ valor: v, un, casas = 0, sinal }) {
 }
 
 // Tudo o que foi medido na hora. A tensão abre a lista: é medida pelo adaptador (por isso não tem PID) e existe mesmo sem nenhum sensor.
+// O nome diz em que condição ela foi medida: com a chave ligada a bateria já gasta, e o valor não se compara com o de repouso.
 export function medidas(r) {
   const v = r.adaptador?.tensao;
-  return [...(v == null ? [] : [{ nome: 'tensão da bateria', un: 'V', casas: 1, valor: v }]), ...r.sensores, ...r.sondas];
+  const nome = r.motorLigado === null ? 'tensão da bateria' : `tensão com ${r.motorLigado ? 'o motor ligado' : 'a chave ligada'}`;
+  return [...(v == null ? [] : [{ nome, un: 'V', casas: 1, valor: v }]), ...r.sensores, ...r.sondas];
 }
 
-// Com o motor frio, a central ainda não usa a sonda para corrigir a mistura.
-export const notaDoMotorFrio = (r) => (r.malha?.includes('ainda frio') ? 'o ajuste de combustível e as sondas só valem com o motor quente' : '');
+// Frio: a central diz que está ("aberta, motor ainda frio") ou o motor roda com a água abaixo de 71 °C,
+// o "motor aquecido" da norma do OBD-II (160 °F, CARB, 13 CCR 1968.2). No morno a sonda já corrige, mas a mistura ainda não se julga.
+export function notaDoMotorFrio(r) {
+  const agua = r.sensores.find((s) => s.pid === 0x05)?.valor;
+  const frio = r.malha?.includes('ainda frio') || (r.motorLigado && agua < 71);
+  return frio ? 'Com o motor frio, o ajuste de combustível e as sondas ainda não servem para julgar a mistura.' : '';
+}
+
+// Quando a página esperou o motor esquentar antes de ler (ver esquentar.js).
+export function aquecimento({ espera }) {
+  if (espera?.de == null) return '';
+  const tempo = espera.min < 1 ? 'menos de 1 min' : `${espera.min} min`;
+  return `a água foi de ${espera.de}°C a ${espera.ate}°C em ${tempo}${espera.motivo === 'parou de subir' ? ' e parou de subir' : ''}`;
+}
+
+// Carro a gás também roda no álcool ou na gasolina: ter o kit não diz em qual estava. Sem a resposta, o texto não escolhe.
+function combustivelNaHora({ combustivel, noGas }) {
+  if (!combustivel) return null;
+  if (combustivel !== 'GNV') return combustivel.toLowerCase();
+  if (noGas == null) return 'não confirmado (o carro tem kit de gás)';
+  return noGas ? 'GNV' : 'álcool ou gasolina (o carro tem kit de gás)';
+}
 
 // O navegador se apresenta com uma lista: a marca, o motor (Chromium) e uma marca falsa, posta de propósito ("Not A;Brand").
 export function navegador(marcas = []) {
@@ -84,16 +106,16 @@ export function linhasDoLog(log) {
   return linhas;
 }
 
-const minuscula = (s) => (s === 'GNV' ? s : s.toLowerCase());
 const emLinha = (sensores) => sensores.map((s) => `${s.nome} ${valor(s)}`).join(' · ');
 export const SIMULADO = '*CARRO SIMULADO, dados inventados*';
 const bruto = (log) => (log.length ? ['', '*Dados brutos, para conferência:*', ...linhasDoLog(log)] : []);
 
-// caso: { n, ano, combustivel, queixas, apagou }; aparelho: "SM-A546E · Android 16 · Google Chrome 147" (opcional)
+// caso: { n, ano, combustivel, noGas, queixas, apagou, mesmoCarro }; aparelho: "SM-A546E · Android 16 · Google Chrome 147" (opcional)
 export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simulado = false } = {}) {
   const t = [...(simulado ? [SIMULADO] : []), `*Leitura ${numero(caso.n)}* · ${dataHora(r.quando, fuso)}`];
   const motor = r.motorLigado === null ? '' : ` · motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
-  if (r.carro) t.push(`*Carro:* ${carroPelaCentral(r)}`);
+  const carro = [carroPelaCentral(r), caso.mesmoCarro && `o mesmo da leitura ${numero(caso.mesmoCarro)}`].filter(Boolean).join(' · ');
+  if (carro) t.push(`*Carro:* ${carro}`);
   t.push(`*Luz da injeção:* ${r.luz === null ? 'AUSENTE' : r.luz ? 'acesa' : 'apagada'}${motor}`, '');
 
   if (r.falhas.length) {
@@ -106,16 +128,17 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
 
   if (r.retrato.codigo) t.push('', `*Retrato do momento da ${r.retrato.codigo}:*`, emLinha(r.retrato.valores) || 'AUSENTE');
   const agora = medidas(r);
-  const frio = notaDoMotorFrio(r);
-  if (agora.length) t.push('', '*Agora:*', emLinha(agora), ...(r.malha ? [`malha ${r.malha}${frio && `: ${frio}`}`] : []));
+  if (agora.length) t.push('', '*Agora:*', emLinha(agora), ...[r.malha && `malha ${r.malha}`, notaDoMotorFrio(r)].filter(Boolean));
+  if (aquecimento(r)) t.push(`*Antes de ler, esperei o motor esquentar:* ${aquecimento(r)}`);
   if (r.testes?.length) {
     const faltam = r.testes.filter((x) => !x.completo).map((x) => x.nome);
     t.push('', `*Testes internos do carro:* ${r.testes.length - faltam.length} de ${r.testes.length} completos${faltam.length ? `. Faltam: ${faltam.join(', ')}` : ''}`);
   }
 
+  const combustivel = combustivelNaHora(caso);
   const informado = [
     caso.queixas?.length && `queixa: ${caso.queixas.join(', ').toLowerCase()}`,
-    caso.combustivel && `combustível na hora da leitura: ${minuscula(caso.combustivel)}`,
+    combustivel && `combustível na hora da leitura: ${combustivel}`,
     caso.ano && caso.ano !== grupoDoAno(r.carro?.ano) && `ano: ${caso.ano.toLowerCase()}`, // o que veio da central já está em "Carro"
     caso.apagou && 'precisou apagar a falha com outro aparelho',
   ].filter(Boolean);
