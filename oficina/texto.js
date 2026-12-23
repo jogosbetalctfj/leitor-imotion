@@ -1,27 +1,30 @@
-// Texto da leitura para o WhatsApp. Só fatos: o que o carro respondeu, o que a oficina informou e o que ficou AUSENTE.
-// Não leva chassi, placa, nome nem o apelido do carro (o apelido fica no celular da oficina).
+// Os textos para o WhatsApp: o completo, para a oficina, e o simples, para o dono do carro.
+// O completo leva o que o carro respondeu, o que a pessoa informou, o que ficou AUSENTE e, separada e com esse nome, a pista da página.
+// Nenhum leva chassi, placa, nome nem o apelido do carro (o apelido fica no celular da oficina).
+import { diagnosticar, PERGUNTAS } from './diagnostico.js';
 import { nomeDaFalha } from './falhas.js';
+import { dataHora, emFrase, minuscula, num, numero, plural, valor } from './formato.js';
 import { VERSAO } from './leitura-oficina.js';
+import { falhaDoCambio } from './saber/cambio.js';
+import { ehDiesel } from './sensores.js';
 
 export const COMBUSTIVEIS = ['Gasolina', 'Etanol', 'Misturado', 'GNV', 'Diesel', 'Não sei'];
-const NO_CAMBIO = 'Câmbio ou embreagem';
-export const QUEIXAS = ['Luz acesa', 'Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', NO_CAMBIO, 'Revisão', 'Outra coisa'];
+export const QUEIXA_DE_CAMBIO = 'Câmbio ou embreagem';
+export const QUEIXAS = ['Luz acesa', 'Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', QUEIXA_DE_CAMBIO, 'Revisão', 'Outra coisa'];
 export const ANOS = ['Até 2008', '2009 ou 2010', '2011 em diante', 'Não sei'];
 export const grupoDoAno = (ano) => (!ano ? null : ano <= 2008 ? ANOS[0] : ano <= 2010 ? ANOS[1] : ANOS[2]);
 
-export const numero = (n) => String(n).padStart(3, '0');
-
-// "Volkswagen, ano-modelo 2015", só com o que a central informou. Vazio se ela não informou nada.
+// "Volkswagen, ano-modelo 2015 · modelo provável: Voyage", só com o que a central informou. Vazio se ela não informou nada.
 export function carroPelaCentral({ carro }) {
-  const { marca, ano } = carro ?? {};
-  if (marca) return ano ? `${marca}, ano-modelo ${ano}` : marca;
-  return ano ? `Ano-modelo ${ano}` : '';
+  const { marca, ano, modelo } = carro ?? {};
+  const quem = marca ? (ano ? `${marca}, ano-modelo ${ano}` : marca) : ano ? `Ano-modelo ${ano}` : '';
+  return modelo ? `${quem} · modelo provável: ${modelo}` : quem;
 }
-
-export function valor({ valor: v, un, casas = 0, sinal }) {
-  const n = v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
-  const junto = un === '%' || un?.startsWith('°');
-  return `${sinal && v > 0 ? '+' : ''}${n}${un ? `${junto ? '' : ' '}${un}` : ''}`;
+// "Volkswagen Voyage 2015", para título e lista. O que está entre parênteses ("Strada (2020 em diante)") fica de fora.
+export function nomeDoCarro({ carro }, comAno = true) {
+  const { marca, ano, modelo } = carro ?? {};
+  if (!marca && !modelo) return ano ? `Ano-modelo ${ano}` : '';
+  return [marca, modelo?.replace(/\s*\(.*?\)/g, ''), comAno && ano].filter(Boolean).join(' ');
 }
 
 // Tudo o que foi medido na hora. A tensão abre a lista: é medida pelo adaptador (por isso não tem PID) e existe mesmo sem nenhum sensor.
@@ -61,31 +64,42 @@ export function navegador(marcas = []) {
   return m ? `${m.brand} ${m.version}` : null;
 }
 
-export function dataHora(iso, fuso) {
-  const op = { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: fuso };
-  return new Intl.DateTimeFormat('pt-BR', op).format(new Date(iso)).replace(',', '');
-}
-
-// ['confirmada', 'pendente', 'permanente'] → "confirmada, pendente e permanente"
-export const emFrase = (lista) => (lista.length > 1 ? `${lista.slice(0, -1).join(', ')} e ${lista.at(-1)}` : lista.join(''));
-
 // O módulo do câmbio às vezes responde ao OBD padrão, mas só com o básico (7E9 no CAN, 18 na linha K).
 const CAMBIO = /^(7E9|18|18DAF118)$/;
 const cambioRespondeu = (r) => r.modulos.some((id) => CAMBIO.test(id));
-export const foraDoAlcance = (r) => [cambioRespondeu(r) ? 'detalhes do câmbio' : 'câmbio', 'ABS', 'airbag', 'painel'];
+const cambioLido = (r) => r.cambio?.estado === 'lido'; // o I-Motion, lido no módulo dele
+export const foraDoAlcance = (r) => [...(cambioLido(r) ? [] : [cambioRespondeu(r) ? 'detalhes do câmbio' : 'câmbio']), 'ABS', 'airbag', 'painel'];
 
-// Carro que veio pelo câmbio pode sair desta leitura sem falha nenhuma. O I-Motion, câmbio da Volkswagen, tem leitor próprio neste site.
-// null: a queixa é outra. leitor: mostrar o caminho até ele, também quando a central não disse a marca. \u2011 é o hífen que não quebra a linha.
+// O câmbio que não entrou na leitura. Diz o que foi tentado e por onde seguir. null: não há o que dizer.
+// leitor: mostrar o caminho até o leitor do I-Motion deste site. repetir: esta página pode tentar de novo. \u2011 é o hífen que não quebra a linha.
+const DO_LEITOR = 'este site tem um leitor do câmbio. Comece nele por "Só testar o adaptador": nem todo adaptador lê o câmbio.';
 export function avisoDoCambio({ queixas, leitura: r }) {
-  if (!queixas.includes(NO_CAMBIO)) return null;
+  const queixa = queixas.includes(QUEIXA_DE_CAMBIO);
   const marca = r.carro?.marca;
+  if (cambioLido(r)) {
+    if (!queixa) return null;
+    return { titulo: 'O câmbio já foi lido junto', ...(r.cambio.sistema ? { texto: 'Quer ver ele trabalhando, engatando a marcha? O leitor do câmbio mostra ao vivo.', leitor: true } : { texto: 'As falhas guardadas nele estão nos alertas.', leitor: false }) };
+  }
+  if (r.cambio) { // Volkswagen que pode ter I-Motion: a página procurou
+    const porque = {
+      calado: 'O módulo do câmbio acordou, mas não respondeu. Leia de novo com a ignição ligada.',
+      caiu: 'A ligação caiu na hora de ler o câmbio. O que veio do motor vale.',
+      'sem adaptador': 'O adaptador não respondeu desta vez. Veja se ele está na tomada, com a ignição ligada.',
+    }[r.cambio.estado] ?? (cambioRespondeu(r)
+      ? 'O módulo do câmbio respondeu só o básico. O resto fica guardado nele, e pode pedir um scanner próprio.'
+      : 'Procurei o câmbio I\u2011Motion e ninguém respondeu. Se este carro é manual, está certo. Se é I\u2011Motion, o adaptador pode não falar com ele.');
+    return { titulo: 'O câmbio não foi lido', texto: porque, leitor: queixa, repetir: true };
+  }
+  if (!queixa) return null;
   const leitor = !marca || marca === 'Volkswagen';
   const [titulo, porque] = cambioRespondeu(r)
     ? ['Do câmbio, esta leitura só traz o básico', 'Os detalhes ficam no módulo dele.']
     : ['O defeito do câmbio não aparece nesta leitura', 'Ela é só do motor.'];
   const saida = leitor
-    ? 'Para Volkswagen I\u2011Motion, este site tem um leitor do câmbio. Comece nele por "Só testar o adaptador": nem todo adaptador lê o câmbio.'
-    : 'Câmbio automático ou automatizado pede um scanner que leia o módulo dele.';
+    ? `Para Volkswagen I\u2011Motion, ${DO_LEITOR}`
+    : marca === 'Fiat'
+      ? 'Câmbio Dualogic ou GSR pede um scanner que leia o módulo dele. Antes, confira a bateria e o nível do óleo do robô.'
+      : 'Câmbio automático ou automatizado pede um scanner que leia o módulo dele.';
   return { titulo, texto: `${porque} ${saida}`, leitor };
 }
 
@@ -107,6 +121,8 @@ export function ausentes(r) {
   if (r.carro === null) lista.push('marca e ano do carro (não vieram da central)');
   else if (r.carro && !r.carro.marca) lista.push('marca do carro (fabricante fora da nossa lista)');
   else if (r.carro && !r.carro.ano) lista.push('ano do carro (o chassi não informa)');
+  if (r.cambio && !cambioLido(r)) lista.push(`câmbio I\u2011Motion (procurei: ${{ calado: 'acordou e não respondeu', caiu: 'a ligação caiu', 'sem adaptador': 'o adaptador não respondeu' }[r.cambio.estado] ?? 'ninguém respondeu'})`);
+  else if (r.cambio?.falhas === null) lista.push('falhas do câmbio (o módulo respondeu, mas não deu a lista)');
   return lista;
 }
 
@@ -125,9 +141,47 @@ export function linhasDoLog(log) {
 
 const emLinha = (sensores) => sensores.map((s) => `${s.nome} ${valor(s)}`).join(' · ');
 export const SIMULADO = '*CARRO SIMULADO, dados inventados*';
+
+// ['pressão do óleo do robô 52 bar', …] e as falhas do módulo do câmbio, uma por linha.
+export const nomeNoCambio = (codigo, sistema = 'imotion') => falhaDoCambio(codigo, sistema)?.viu ?? nomeDaFalha(codigo).texto;
+function linhasDoCambio(r) {
+  if (!cambioLido(r)) return [];
+  const falhas = r.cambio.falhas?.filter((f) => f.situacao !== 'sem falha');
+  return [
+    '',
+    `*Câmbio${r.cambio.sistema ? ' I\u2011Motion' : ''}:* ${falhas === undefined ? 'falhas AUSENTE' : falhas.length ? plural(falhas.length, 'falha', 'falhas') : 'nenhuma falha'}`,
+    ...(falhas ?? []).map((f) => `• ${f.codigo} (${f.situacao ?? 'estado AUSENTE'}): ${nomeNoCambio(f.codigo)}`),
+    ...(r.cambio.valores.length ? [emLinha(r.cambio.valores)] : []),
+    ...(r.cambio.identificacao ? [`módulo ${r.cambio.identificacao}`] : []),
+  ];
+}
+
+// O levantamento em uma linha: só o que está fora. O que está em ordem fica na tela.
+function linhaDoLevantamento(exames) {
+  const de = (tom) => exames.filter((e) => e.tom === tom).map((e) => `${minuscula(e.nome)} (${e.valor}, ${e.estado})`);
+  const [vermelho, amarelo] = [de('defeito'), de('atencao')];
+  const bons = exames.filter((e) => e.tom === 'bom').length;
+  return `*Levantamento:* ${[vermelho.length && `em vermelho: ${vermelho.join('; ')}`, amarelo.length && `em amarelo: ${amarelo.join('; ')}`, `${plural(bons, 'área', 'áreas')} em ordem`].filter(Boolean).join('. ')}`;
+}
+
+// A pista fica separada dos fatos e com o nome dela: é conclusão da página, e o teste vem junto.
+function linhasDaPista(d) {
+  if (!d.problemas.length) return [];
+  return ['', '*Pista da página, ainda sem conferir no carro:*', ...d.problemas.flatMap(({ causa: c, outras }) => [
+    `• ${c.titulo} (${c.soSistema ? 'só o sistema; causa AUSENTE' : `pista ${c.forca}`}${c.explica.length ? `; explica ${emFrase(c.explica.map(comoSeChama))}` : ''})`,
+    `  Teste: ${c.teste}`,
+    ...(outras.length ? [`  Se não for: ${outras.map((o) => minuscula(o.titulo)).join('; ')}`] : []),
+  ])];
+}
+const MEDIDA = { tensao: 'a tensão', agua: 'a temperatura do motor', ar: 'a temperatura do ar', mistura: 'a mistura', cambio: 'a pressão do câmbio' };
+const comoSeChama = (id) => MEDIDA[id] ?? id;
+
+const resposta = (v) => [v].flat().join(', ').toLowerCase();
+const respondidas = (caso) => PERGUNTAS.filter((q) => [caso.respostas?.[q.id] ?? []].flat().length).map((q) => `${q.curto}: ${resposta(caso.respostas[q.id])}`);
+
 const bruto = (log) => (log.length ? ['', '*Dados brutos, para conferência:*', ...linhasDoLog(log)] : []);
 
-// caso: { n, ano, combustivel, noGas, queixas, apagou, mesmoCarro }; aparelho: "SM-A546E · Android 16 · Google Chrome 147" (opcional)
+// caso: { n, ano, combustivel, noGas, queixas, respostas, apagou, mesmoCarro }; aparelho: "SM-A546E · Android 16 · Google Chrome 147" (opcional)
 export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simulado = false } = {}) {
   const t = [...(simulado ? [SIMULADO] : []), `*Leitura ${numero(caso.n)}* · ${dataHora(r.quando, fuso)}`];
   const motor = r.motorLigado === null ? '' : ` · motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
@@ -142,6 +196,7 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
       t.push(`• ${f.codigo} (${emFrase(f.tipos)}${m ? `, módulo ${m}` : ''}): ${nomeDaFalha(f.codigo).texto}`);
     }
   } else t.push(`*Falhas:* ${r.listas.confirmada === 'lida' ? 'nenhuma guardada no motor' : 'AUSENTE'}`);
+  t.push(...linhasDoCambio(r));
 
   if (r.retrato.codigo) t.push('', `*Retrato do momento da ${r.retrato.codigo}:*`, emLinha(r.retrato.valores) || 'AUSENTE');
   const agora = medidas(r);
@@ -152,14 +207,20 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
     t.push('', `*Testes internos do carro:* ${r.testes.length - faltam.length} de ${r.testes.length} completos${faltam.length ? `. Faltam: ${faltam.join(', ')}` : ''}`);
   }
 
+  if (r.queima?.length) t.push(`*Queimas que falharam, na conta do carro:* ${r.queima.map((q) => `cilindro ${q.cilindro}: ${num(Math.max(q.media ?? 0, q.ultimo ?? 0))}`).join(' · ')}`);
+  const d = diagnosticar(r, caso);
+  if (d.exames.length) t.push('', linhaDoLevantamento(d.exames));
+
   const combustivel = combustivelNaHora(caso);
   const informado = [
     caso.queixas?.length && `queixa: ${caso.queixas.join(', ').toLowerCase()}`,
     combustivel && `combustível na hora da leitura: ${combustivel}`,
+    ...respondidas(caso),
     caso.ano && caso.ano !== grupoDoAno(r.carro?.ano) && `ano: ${caso.ano.toLowerCase()}`, // o que veio da central já está em "Carro"
     caso.apagou && 'precisou apagar a falha com outro aparelho',
   ].filter(Boolean);
   if (informado.length) t.push('', `*A oficina informou:* ${informado.join(' · ')}`);
+  t.push(...linhasDaPista(d));
 
   const aus = ausentes(r);
   t.push('', ...(aus.length ? [`*AUSENTE:* ${aus.join('; ')}`] : []));
@@ -179,10 +240,38 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
   return t.join('\n');
 }
 
+// Para o dono do carro: sem código e sem sigla. O que o carro acusou, o que deve ser, por quê, o que será conferido e como evitar.
+export function textoParaODono(r, caso, { fuso, simulado = false } = {}) {
+  const d = diagnosticar(r, caso);
+  const [primeiro, ...mais] = d.problemas;
+  const c = primeiro?.causa;
+  const t = [...(simulado ? [SIMULADO, ''] : []), `*Seu carro${nomeDoCarro(r) ? `: ${nomeDoCarro(r)}` : ''}*`, `Leitura do computador do carro em ${dataHora(r.quando, fuso)}.`, ''];
+  const n = d.alertas.length;
+  const luz = r.luz ? 'a luz da injeção está acesa' : '';
+  if (r.listas.confirmada !== 'lida') t.push('*O que ele acusou:* a leitura veio incompleta. Vamos ler de novo.');
+  else if (n) t.push(`*O que ele acusou:* ${[luz, plural(n, 'alerta', 'alertas')].filter(Boolean).join(' e ')}.`);
+  else t.push('*O que ele acusou:* nada. Nenhum alerta no que esta leitura alcança.');
+  if (c?.pare) t.push('*Atenção:* não rode com o carro até conferir isto.');
+  if (c && !c.soSistema) {
+    t.push(`*O que deve ser:* ${minuscula(c.titulo)}.`, `*Por que acontece:* ${c.porque}`, `*O teste antes de trocar peça:* ${c.teste}`);
+    const evita = c.evita.slice(0, 2).map((x) => x.texto ?? x);
+    if (evita.length) t.push(`*Como evitar:* ${evita.join(' ')}`);
+  } else if (c) t.push(`*Onde está:* ${minuscula(c.titulo)}. A causa ainda não se sabe: precisa de teste na oficina.`);
+  if (mais.length) t.push(`*Também apareceu:* ${mais.map((x) => minuscula(x.causa.titulo)).join('; ')}.`);
+  const bons = d.exames.filter((e) => e.tom === 'bom' && e.id !== 'memoria').map((e) => minuscula(e.nome).replace(/ \([A-Z]+\)/, '')); // "pressão no coletor (MAP)": a sigla não diz nada a ele
+  if (bons.length) t.push('', `*Em ordem:* ${emFrase(bons)}.`);
+  t.push(`*Esta leitura não vê:* ${emFrase(foraDoAlcance(r))}.`, '', c ? 'Isto é uma pista tirada da leitura, ainda sem o teste no carro. Não é orçamento.' : 'Isto é só a leitura do computador do carro. Não é revisão nem orçamento.');
+  return t.join('\n');
+}
+
+// O que ainda vale perguntar sobre o combustível: diesel e elétrico já se sabe pela leitura.
+export const perguntaCombustivel = (r) => !ehDiesel(r) && r.combustivel !== 'elétrico';
+
 const NAO_LEU = {
   'nao-pareou': 'o celular não abriu o adaptador',
   'adaptador-mudo': 'o adaptador não respondeu',
   'carro-mudo': 'o carro não respondeu',
+  voltagem: 'a tomada tem 24 V, e o adaptador é de 12 V',
   caiu: 'a ligação caiu no meio da leitura',
 };
 

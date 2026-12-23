@@ -11,6 +11,7 @@
   --ok-claro: #e4f3ea;
   --aviso: #8a4b00;
   --aviso-claro: #fff1d0;
+  --amarelo: #f4b63f;
   --erro: #b42318;
   --erro-claro: #fdeae7;
   --raio: 14px;
@@ -23,8 +24,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; line-height: 1.4; -webkit-text-size-adjust: 100%; }
-h1, h2, p, ul, ol, dl, dd { margin: 0; }
+body { margin: 0; line-height: 1.4; -webkit-text-size-adjust: 100%; overflow-anchor: none; } /* quem segura a página no lugar é o semPular */
+h1, h2, h3, h4, p, ul, ol, dl, dd { margin: 0; }
 b { font-weight: 700; }
 a { color: var(--marca); }
 
@@ -64,18 +65,21 @@ button.disco:active { background: #0b3f43; }
 .antes li { counter-increment: a; display: grid; grid-template-columns: 26px 1fr; font-weight: 600; }
 .antes li::before { content: counter(a); color: var(--marca); font-weight: 800; }
 .passo { text-align: center; font-size: 1.25rem; font-weight: 700; }
-.apoio { color: var(--suave); font-size: .92rem; }
+.apoio { color: var(--suave); font-size: .94rem; }
 .apoio:empty { display: none; }
 .centro { text-align: center; }
 
 .bloco, .dobra { background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px; }
 .bloco { display: grid; gap: 10px; }
 .bloco h2 { font-size: 1.02rem; }
-.dobra summary { cursor: pointer; font-weight: 700; color: var(--marca); min-height: 28px; }
-.dobra[open] summary { margin-bottom: 10px; }
+.dobra > summary { display: flex; align-items: center; gap: 6px 10px; min-height: 44px; margin: -8px 0; list-style: none; cursor: pointer; font-weight: 700; color: var(--marca); }
+.dobra > summary::-webkit-details-marker { display: none; }
+.dobra > summary::after { content: ""; flex: none; width: 10px; height: 10px; margin: -5px 4px 0 auto; border: solid var(--marca); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.dobra[open] > summary::after { margin-top: 5px; transform: rotate(-135deg); }
+.dobra > summary + * { margin-top: 12px; }
+.dobra > * + *:not(summary) { margin-top: 12px; }
 .passos { padding-left: 22px; display: grid; gap: 8px; }
-.dobra .fila { margin-top: 14px; }
-.dobra.dentro { border: 0; border-top: 1px solid var(--linha); border-radius: 0; padding: 12px 0 0; }
+.dobra.dentro { border: 0; border-top: 1px solid var(--linha); border-radius: 0; padding: 12px 0 4px; }
 
 button { font: inherit; }
 .cheio, .contorno, .leve {
@@ -113,19 +117,102 @@ a.contorno { display: grid; place-content: center; text-align: center; text-deco
 .tom-pendente, .tom-incompleta { background: var(--aviso-claro); color: var(--aviso); }
 .tom-limpa { background: var(--ok-claro); color: var(--ok); }
 
-.falhas { display: grid; gap: 8px; }
-.falhas:empty { display: none; }
-.falha-item { background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio); padding: 12px 14px; display: grid; gap: 4px; }
-.falha-item .linha { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.falha-item .codigo { font-size: 1.4rem; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
-.falha-item .tipo { font-size: .85rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
-.falha-item .texto { font-size: 1.05rem; font-weight: 600; }
-.falha-item .modulo { font-size: .88rem; color: var(--suave); }
-.proximo:empty { display: none; }
+/* A causa em uma linha, no alto: toque leva ao diagnóstico. */
+.atalho { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: center; margin-top: 8px; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--papel); color: var(--tinta); text-align: left; cursor: pointer; touch-action: manipulation; }
+.atalho b { font-size: 1.12rem; line-height: 1.25; }
+.atalho::after { content: ""; grid-area: 1 / 2 / 3; width: 11px; height: 11px; margin: -6px 4px 0; border: solid var(--marca); border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.rotulo { font-size: .9rem; font-weight: 700; color: var(--suave); }
+.pare { display: grid; gap: 4px; padding: 14px 16px; border-radius: var(--raio); background: var(--erro); color: #fff; }
+.pare b { font-size: 1.15rem; }
+
+/* As cinco etapas, na ordem em que a leitura anda. */
+#tela-resultado { counter-reset: etapa; }
+.etapa { display: grid; gap: 10px; min-width: 0; margin-top: 8px; counter-increment: etapa; scroll-margin-top: 10px; }
+.etapa > h2 { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; line-height: 1.2; }
+.etapa > h2::before { content: counter(etapa); flex: none; display: grid; place-content: center; width: 30px; height: 30px; border-radius: 50%; background: var(--marca); color: #fff; font-size: 1rem; }
+.pilha { display: grid; gap: 10px; min-width: 0; }
+.grande { font-size: 1.5rem; font-weight: 800; line-height: 1.15; }
+#ficha .valores dd { font-size: 1.12rem; }
+.chamada { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--marca-clara); }
+
+/* Levantamento: a cor nunca vai sozinha, há sempre um sinal e uma palavra. */
+.sinal { flex: none; display: grid; place-content: center; width: 22px; height: 22px; border-radius: 50%; font-size: .85rem; font-weight: 800; line-height: 1; }
+.tom-defeito > .sinal { background: var(--erro); color: #fff; }
+.tom-atencao > .sinal { background: var(--amarelo); color: var(--tinta); }
+.tom-bom > .sinal { background: var(--ok-claro); color: var(--ok); }
+.tom-neutro > .sinal { background: var(--fundo); color: var(--suave); }
+.placar { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-weight: 700; }
+.placar li { display: flex; align-items: center; gap: 7px; }
+.exames { list-style: none; padding: 0; display: grid; }
+.exame { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 12px 0; border-top: 1px solid var(--linha); }
+.dobra .exame:first-child { border-top: 0; padding-top: 0; }
+.exame:last-child { padding-bottom: 2px; }
+.exame-nome { font-size: .92rem; color: var(--suave); }
+.exame-valor { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-bottom: 2px; font-size: 1.12rem; font-variant-numeric: tabular-nums; }
+.estado, .tipo { font-size: .85rem; font-weight: 700; padding: 2px 10px; border-radius: 999px; }
+.tom-defeito .estado, .tipo.tom-defeito { background: var(--erro-claro); color: var(--erro); }
+.tom-atencao .estado, .tipo.tom-atencao { background: var(--aviso-claro); color: var(--aviso); }
+.tom-bom .estado { background: var(--ok-claro); color: var(--ok); }
+.tom-neutro .estado { background: var(--fundo); color: var(--suave); }
+
+/* A régua: a faixa normal em verde e o ponteiro onde o valor caiu. */
+.regua { position: relative; height: 42px; margin: 8px 0 2px; font-size: .82rem; color: var(--suave); font-variant-numeric: tabular-nums; }
+.regua::before { content: ""; position: absolute; inset: 7px 0 auto; height: 10px; border-radius: 5px; background: var(--linha); }
+.regua .normal { position: absolute; top: 7px; left: var(--de); width: calc(var(--ate) - var(--de)); height: 10px; border-radius: 5px; background: var(--ok); }
+.regua .ponteiro { position: absolute; top: 0; left: clamp(3px, var(--valor), calc(100% - 3px)); width: 6px; height: 24px; margin-left: -3px; border-radius: 3px; background: var(--tinta); box-shadow: 0 0 0 2px var(--papel); }
+.regua span { position: absolute; top: 24px; white-space: nowrap; }
+.regua .de { right: min(100% - var(--de), 100% - 3.6em); }
+.regua .ate { left: min(var(--ate), 100% - 3.6em); }
+
+.barras { display: grid; gap: 6px; margin: 8px 0 4px; font-size: .92rem; }
+.barras > div { display: grid; grid-template-columns: 5.4em minmax(0, 1fr); align-items: center; gap: 8px; }
+.barras dd { display: flex; align-items: center; gap: 7px; font-variant-numeric: tabular-nums; }
+.barras i { width: calc(var(--parte) * (100% - 3em)); min-width: 2px; height: 12px; border-radius: 0 4px 4px 0; background: var(--marca); }
+
+.alertas { list-style: none; padding: 0; display: grid; gap: 10px; }
+.linha { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.codigo { font-size: 1.4rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.alerta > summary { color: var(--tinta); }
+.alerta > summary .pilha { gap: 5px; padding: 4px 0; }
+.alerta > summary .apoio { font-weight: 400; }
+.alerta-nome { font-size: 1.08rem; font-weight: 600; }
+
+/* Diagnóstico */
+.causa { gap: 16px; padding: 16px 14px; border: 2px solid var(--marca); }
+.causa h3 { margin-top: -8px; font-size: 1.4rem; line-height: 1.2; }
+.pista { font-size: .85rem; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: var(--marca-clara); color: var(--marca); white-space: nowrap; }
+.bolas { letter-spacing: 2px; }
+.etiquetas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .92rem; color: var(--suave); }
+.etiquetas + .etiquetas { margin-top: -8px; }
+.dado { padding: 1px 9px; border: 1px solid var(--linha); border-radius: 8px; color: var(--tinta); font-weight: 700; font-variant-numeric: tabular-nums; }
+.trecho { display: grid; gap: 6px; }
+:is(.trecho, .teste) h4 { font-size: 1rem; }
+.lista { padding-left: 20px; display: grid; gap: 5px; }
+ul.lista { list-style: disc; }
+.teste { display: grid; gap: 6px; padding: 12px; border-radius: 10px; background: var(--marca-clara); }
+.analogia { padding-left: 12px; border-left: 3px solid var(--marca); }
+.fontes { font-size: .84rem; color: var(--suave); }
+.nossa { color: var(--marca); font-weight: 700; }
+.mais { margin-top: 8px; font-size: 1.05rem; }
+.outra > summary { flex-wrap: wrap; padding: 4px 26px 4px 0; position: relative; color: var(--tinta); }
+.outra > summary::after { position: absolute; right: 4px; top: 50%; margin: -8px 0 0; }
+.outra[open] > summary::after { margin-top: -2px; }
+
+/* Como uma coisa leva à outra: cada passo aponta para o seguinte. */
+.cadeia { list-style: none; padding: 0; display: grid; margin-top: 4px; }
+.cadeia li { position: relative; padding: 0 0 14px 26px; font-weight: 600; }
+.cadeia li:last-child { padding-bottom: 0; }
+.cadeia li::before { content: ""; position: absolute; left: 3px; top: .38em; width: 10px; height: 10px; border-radius: 50%; background: var(--marca); }
+.cadeia li:not(:last-child)::after { content: ""; position: absolute; left: 3px; top: calc(.38em + 12px); bottom: calc(-.38em + 2px); width: 10px; background: var(--marca); clip-path: polygon(4px 0, 6px 0, 6px calc(100% - 6px), 10px calc(100% - 6px), 50% 100%, 0 calc(100% - 6px), 4px calc(100% - 6px)); }
+
+/* O que está acontecendo: a linha de cima acompanha as respostas e fica à vista. */
+.retorno { position: sticky; top: 8px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 8px 14px; border-radius: 12px; background: var(--marca); color: #fff; font-weight: 600; }
+.ver { flex: none; min-height: 48px; padding: 6px 18px; border: 2px solid #fff; border-radius: 10px; background: none; color: #fff; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+.perguntas { display: grid; gap: 18px; min-width: 0; }
+#guias { gap: 16px; padding-top: 14px; border-top: 1px solid var(--linha); }
+#guias h3 { font-size: 1.05rem; }
 
 .anotar b { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
-.carro { display: grid; gap: 2px; }
-#carro-nome { font-size: 1.15rem; font-weight: 700; }
 .mesmo { display: grid; justify-items: start; gap: 6px; }
 .mesmo .opcao { text-align: left; }
 .anotar label { font-weight: 600; font-size: .95rem; }
@@ -136,10 +223,11 @@ input[type="text"] { width: 100%; min-height: 50px; padding: 8px 12px; border: 2
 .valores div { display: grid; align-content: start; }
 .valores dt { font-size: .85rem; color: var(--suave); line-height: 1.25; }
 .valores dd { font-size: 1.3rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.valores.lista { grid-template-columns: 1fr; gap: 0; }
-.valores.lista div { grid-template-columns: 1fr auto; gap: 12px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--linha); }
-.valores.lista dt { font-size: .95rem; }
-.valores.lista dd { font-size: 1rem; }
+.valores.em-lista { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.valores.em-lista div { grid-template-columns: 1fr auto; gap: 12px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--linha); }
+.valores.em-lista dt { font-size: .95rem; }
+.valores.em-lista dd { font-size: 1rem; text-align: right; overflow-wrap: anywhere; }
+#numeros { display: grid; gap: 16px; }
 
 .testes { list-style: none; padding: 0; display: grid; gap: 6px; }
 .testes li { display: grid; grid-template-columns: 24px 1fr; align-items: baseline; }
@@ -149,7 +237,7 @@ input[type="text"] { width: 100%; min-height: 50px; padding: 8px 12px; border: 2
 .ausentes { padding-left: 20px; display: grid; gap: 4px; font-size: .95rem; }
 
 .pergunta { display: grid; gap: 8px; border: 0; padding: 0; margin: 0; min-width: 0; }
-#envio-perguntas > * + * { margin-top: 14px; }
+#envio-perguntas { display: grid; gap: 14px; }
 .pergunta legend { padding: 0; font-weight: 700; margin-bottom: 8px; }
 .pergunta small { font-weight: 400; color: var(--suave); }
 .opcoes { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -160,6 +248,7 @@ input[type="text"] { width: 100%; min-height: 50px; padding: 8px 12px; border: 2
 .dicas li { counter-increment: d; display: grid; grid-template-columns: 34px 1fr; align-items: start; }
 .dicas li::before { content: counter(d); font-weight: 800; color: var(--marca); font-size: 1.15rem; line-height: 1.2; }
 
+.barra > button { padding-inline: 8px; }
 .barra { position: sticky; bottom: 0; display: grid; grid-template-columns: 1.7fr 1fr; gap: 8px; margin: 0 -14px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--fundo); border-top: 1px solid var(--linha); }
 
 .previa { margin: 0; max-height: 46vh; overflow: auto; padding: 12px; border-radius: 10px; border: 1px solid var(--linha); background: #f8fafb; font: inherit; font-size: .88rem; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -176,7 +265,7 @@ dialog .barra .largo { grid-column: 1 / -1; }
 footer { max-width: 640px; margin: 0 auto; padding: 4px 18px 32px; display: grid; gap: 6px; font-size: .86rem; color: var(--suave); }
 
 @media (min-width: 560px) {
-  .valores:not(.lista) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .valores:not(.em-lista) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: no-preference) {
   button.disco { transition: transform .12s ease; }

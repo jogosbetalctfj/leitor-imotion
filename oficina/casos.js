@@ -12,6 +12,7 @@ export const RESULTADOS = {
   'carro-mudo': 'o carro não respondeu',
   'adaptador-mudo': 'o adaptador não respondeu',
   'nao-pareou': 'o celular não abriu o adaptador',
+  voltagem: 'tomada de 24 V',
   caiu: 'caiu no meio da leitura',
 };
 
@@ -43,7 +44,7 @@ export class Casos {
 
   novaLeitura(r, log = []) {
     const ano = grupoDoAno(r.carro?.ano); // já vem marcado quando a central informa; a oficina corrige se precisar
-    const caso = { n: this.d.proximo++, quando: r.quando, apelido: '', ano, combustivel: null, noGas: null, queixas: [], apagou: false, enviada: false, mesmoCarro: null, leitura: r, log };
+    const caso = { n: this.d.proximo++, quando: r.quando, apelido: '', ano, combustivel: null, noGas: null, queixas: [], respostas: {}, apagou: false, enviada: false, mesmoCarro: null, leitura: r, log };
     this.d.leituras.unshift(caso);
     this.d.leituras.length = Math.min(this.d.leituras.length, MAXIMO);
     this.tentativa('leu', r.quando, caso.n, ano);
@@ -85,12 +86,13 @@ export class Casos {
       apelido: este.apelido || outro.apelido,
       queixas: [...(este.queixas.length ? este.queixas : outro.queixas)],
       combustivel: este.combustivel ?? outro.combustivel,
+      respostas: { ...outro.respostas, ...este.respostas },
       ano: outro.ano ?? este.ano,
     });
   }
 
   separar(n) {
-    return this.mudar(n, { mesmoCarro: null, apelido: '', queixas: [], combustivel: null, noGas: null, ano: grupoDoAno(this.achar(n).leitura.carro?.ano) });
+    return this.mudar(n, { mesmoCarro: null, apelido: '', queixas: [], combustivel: null, noGas: null, respostas: {}, ano: grupoDoAno(this.achar(n).leitura.carro?.ano) });
   }
 
   achar(n) {

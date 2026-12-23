@@ -38,7 +38,7 @@
       <p id="recado" class="recado" role="status" hidden></p>
       <button id="bt-ler" class="disco" type="button">
         <span class="disco-palavra">Ler</span>
-        <span class="disco-apoio">o motor do carro</span>
+        <span class="disco-apoio">o carro</span>
       </button>
       <ol class="antes">
         <li>Adaptador na tomada do carro</li>
@@ -77,9 +77,9 @@
     </section>
 
     <section id="tela-lendo" class="tela" hidden>
-      <div id="anel" class="disco anel" role="progressbar" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" aria-labelledby="passo">
+      <div id="anel" class="disco anel" role="progressbar" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0" aria-labelledby="passo">
         <span id="anel-numero" class="disco-palavra">1</span>
-        <span class="disco-apoio">de 5</span>
+        <span id="anel-de" class="disco-apoio">de 6</span>
       </div>
       <p id="passo" class="passo" role="status">Falando com o adaptador</p>
       <p id="passo-apoio" class="apoio centro">Não desligue a ignição.</p>
@@ -120,52 +120,59 @@
         <h2 id="veredito-titulo"></h2>
         <p id="veredito-apoio"></p>
         <p id="veredito-nota" class="nota"></p>
+        <button id="atalho" class="atalho" type="button" hidden></button>
       </div>
+      <div id="pare" class="pare" hidden></div>
 
-      <div id="falhas" class="falhas"></div>
-      <p id="proximo" class="proximo"></p>
-      <div id="cambio" class="bloco" hidden></div>
+      <section class="etapa" aria-labelledby="t-ficha">
+        <h2 id="t-ficha">Ficha do carro</h2>
+        <div id="ficha" class="bloco"></div>
+      </section>
 
-      <div id="frio" class="bloco" hidden>
-        <h2 id="frio-titulo"></h2>
-        <p class="apoio">Com ele quente, dá para julgar também a mistura e as sondas.</p>
-        <button id="bt-esquentar" class="contorno largo" type="button">Esperar esquentar e ler de novo</button>
-      </div>
+      <section class="etapa" aria-labelledby="t-levantamento">
+        <h2 id="t-levantamento">Levantamento</h2>
+        <div id="levantamento" class="bloco"></div>
+      </section>
+
+      <section class="etapa" aria-labelledby="t-alertas">
+        <h2 id="t-alertas">Alertas</h2>
+        <div id="alertas" class="pilha"></div>
+      </section>
+
+      <section id="etapa-diagnostico" class="etapa" aria-labelledby="t-diagnostico">
+        <h2 id="t-diagnostico">Diagnóstico</h2>
+        <div id="diagnostico" class="pilha"></div>
+      </section>
+
+      <section class="etapa" aria-labelledby="t-pergunta">
+        <h2 id="t-pergunta">O que está acontecendo com o carro?</h2>
+        <div id="retorno" class="retorno" role="status"></div>
+        <div class="bloco perguntas">
+          <div id="mesmo" class="mesmo" hidden>
+            <button id="bt-mesmo" class="opcao" type="button" aria-pressed="false"></button>
+            <p id="mesmo-apoio" class="apoio"></p>
+          </div>
+          <div id="perguntas" class="perguntas"><div id="cambio" role="status" hidden></div></div>
+          <div id="guias" class="pilha" hidden></div>
+        </div>
+      </section>
 
       <div class="bloco anotar">
         <p>Anote na ordem de serviço: <b>leitura <span id="anotar-numero"></span></b></p>
-        <div id="carro" class="carro" hidden>
-          <p id="carro-nome"></p>
-          <p class="apoio">É o que diz a central. Se não bate com o carro, ela pode ter vindo de outro.</p>
-        </div>
-        <div id="mesmo" class="mesmo" hidden>
-          <button id="bt-mesmo" class="opcao" type="button" aria-pressed="false"></button>
-          <p id="mesmo-apoio" class="apoio"></p>
-        </div>
         <label for="apelido">Apelido do carro <small>fica só neste celular</small></label>
         <input id="apelido" type="text" maxlength="40" autocomplete="off" placeholder="Gol prata">
       </div>
 
-      <section id="bloco-retrato" class="bloco" hidden>
-        <h2 id="retrato-titulo"></h2>
-        <dl id="retrato" class="valores"></dl>
-      </section>
+      <details id="bloco-numeros" class="dobra" hidden>
+        <summary>Todos os números da leitura</summary>
+        <div id="numeros"></div>
+      </details>
 
-      <section id="bloco-agora" class="bloco" hidden>
-        <h2 id="agora-titulo"></h2>
-        <dl id="agora" class="valores"></dl>
-        <p id="agora-nota" class="apoio"></p>
-        <details id="dobra-sensores" class="dobra dentro">
-          <summary>Todos os sensores</summary>
-          <dl id="todos-sensores" class="valores lista"></dl>
-        </details>
-      </section>
-
-      <section id="bloco-testes" class="bloco" hidden>
-        <h2 id="testes-titulo"></h2>
+      <details id="bloco-testes" class="dobra" hidden>
+        <summary id="testes-titulo"></summary>
         <p id="testes-apoio" class="apoio"></p>
         <ul id="testes" class="testes"></ul>
-      </section>
+      </details>
 
       <section class="bloco">
         <h2>Não foi lido</h2>
@@ -189,6 +196,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
         </button>
       </div>
+      <div id="envio-versao"></div>
       <div id="envio-perguntas"></div>
       <details id="envio-dobra" class="dobra">
         <summary>Ver o texto que vai ser enviado</summary>
@@ -204,7 +212,8 @@
 
   <footer>
     <p><b>Este site só lê.</b> Não apaga falha, não ajusta nada e não aciona peça. Esses comandos são barrados antes de sair do celular (<a href="../src/somente-leitura.js">ver a trava</a>).</p>
-    <p>O chassi serve só para saber a marca e o ano: o celular lê, tira os dois e descarta o número na hora. As leituras ficam neste celular até você mandar.</p>
+    <p>O chassi serve só para saber a marca, o ano e o modelo provável: o celular lê, tira os três e descarta o número na hora. As leituras ficam neste celular até você mandar.</p>
+    <p>As explicações dizem de onde vieram. O que tem asterisco, e toda causa provável, é conclusão nossa: confirme com o teste antes de comprar peça.</p>
     <p><a id="link-demo" href="?demo=falhando">Ver com um carro simulado</a></p>
   </footer>
 </body>

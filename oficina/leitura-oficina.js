@@ -1,5 +1,8 @@
-// Leitura do motor para a oficina: OBD padrão, só leitura.
-// No fim, a identificação: o número da central e, do chassi, só a marca e o ano-modelo. O chassi em si não fica (ver chassi.js).
+// A leitura da oficina, só leitura e sem perguntar nada a ninguém. A ordem importa:
+//   1. o adaptador e o carro respondem (tomada de 24 V: para na hora, porque o adaptador é de 12 V);
+//   2. a ficha de fábrica: marca, ano-modelo, modelo provável, combustível, norma e número da central (o chassi em si não fica, ver chassi.js);
+//   3. as falhas, o retrato, os sensores e os testes que o carro faz sozinho;
+//   4. o que a ficha pede: hoje, o câmbio I-Motion nos Volkswagen que podem ter um.
 //
 // Cada lista de falhas sai com um estado, porque são coisas diferentes:
 //   'lida'           o carro respondeu (a lista vazia quer dizer "nenhuma falha")
@@ -9,105 +12,31 @@
 import { TempoEsgotado } from '../src/elm.js';
 import { ligarCarro } from '../src/leitura.js';
 import { ascii, codigoDTC, ehCAN, hex2, lerDTCs, lerStatus, mensagens } from '../src/protocolo.js';
+import { lerCambioVW, podeTerIMotion } from './cambio-vw.js';
 import { descartarChassi, marcaEAno } from './chassi.js';
+import { modeloDoChassi } from './saber/modelos.js';
+import {
+  COMBUSTIVEL, MALHA, NO_RETRATO, NORMA, ORDEM, SEM_MAPA, SENSORES, arredondar, ehCompressao, ehDiesel, lerEscapamento, lerQueima, lerSensor, lerSonda, lerTestes, lerViagens, letrasDoModo9, numeroDaCentral,
+} from './sensores.js';
 
-export const VERSAO = 'ensaio 4';
-export const PASSOS = ['Falando com o adaptador', 'Chamando o carro', 'Lendo as falhas', 'Lendo o retrato da falha', 'Lendo os sensores'];
-
-const porcento = (a) => (a * 100) / 255;
-const ajuste = (a) => ((a - 128) * 100) / 128;
-const n16 = (a, b) => 256 * a + b;
-
-// PID (SAE J1979) → nome, unidade, bytes de dado, conta e casas decimais. `sinal`: mostra o + quando é positivo.
-// A distância do 0x31 conta da última vez que a memória foi zerada: por aparelho ou, em alguns carros, por bateria desligada.
-export const SENSORES = {
-  0x0c: { nome: 'rotação', un: 'rpm', tam: 2, ler: (a, b) => n16(a, b) / 4 },
-  0x05: { nome: 'temperatura da água', un: '°C', tam: 1, ler: (a) => a - 40 },
-  0x04: { nome: 'carga do motor', un: '%', tam: 1, ler: porcento },
-  0x0b: { nome: 'pressão do coletor (MAP)', un: 'kPa', tam: 1, ler: (a) => a },
-  0x10: { nome: 'massa de ar (MAF)', un: 'g/s', tam: 2, ler: (a, b) => n16(a, b) / 100, casas: 1 },
-  0x11: { nome: 'borboleta', un: '%', tam: 1, ler: porcento },
-  0x06: { nome: 'ajuste curto de combustível (STFT)', un: '%', tam: 1, ler: ajuste, casas: 1, sinal: true },
-  0x07: { nome: 'ajuste longo de combustível (LTFT)', un: '%', tam: 1, ler: ajuste, casas: 1, sinal: true },
-  0x08: { nome: 'ajuste curto, banco 2', un: '%', tam: 1, ler: ajuste, casas: 1, sinal: true },
-  0x09: { nome: 'ajuste longo, banco 2', un: '%', tam: 1, ler: ajuste, casas: 1, sinal: true },
-  0x44: { nome: 'mistura pedida (lambda)', un: '', tam: 2, ler: (a, b) => (n16(a, b) * 2) / 65536, casas: 2 },
-  0x0e: { nome: 'avanço da ignição', un: '°', tam: 1, ler: (a) => a / 2 - 64, casas: 1 },
-  0x0d: { nome: 'velocidade', un: 'km/h', tam: 1, ler: (a) => a },
-  0x0f: { nome: 'temperatura do ar', un: '°C', tam: 1, ler: (a) => a - 40 },
-  0x5c: { nome: 'temperatura do óleo', un: '°C', tam: 1, ler: (a) => a - 40 },
-  0x23: { nome: 'pressão do combustível na flauta', un: 'bar', tam: 2, ler: (a, b) => n16(a, b) / 10 },
-  0x3c: { nome: 'temperatura do catalisador', un: '°C', tam: 2, ler: (a, b) => n16(a, b) / 10 - 40 },
-  0x33: { nome: 'pressão do ar ambiente', un: 'kPa', tam: 1, ler: (a) => a },
-  0x42: { nome: 'tensão no módulo', un: 'V', tam: 2, ler: (a, b) => n16(a, b) / 1000, casas: 1 },
-  0x52: { nome: 'etanol no combustível', un: '%', tam: 1, ler: porcento },
-  0x2f: { nome: 'nível do tanque', un: '%', tam: 1, ler: porcento },
-  0x1f: { nome: 'tempo de motor ligado', un: 'min', tam: 2, ler: (a, b) => n16(a, b) / 60 },
-  0x21: { nome: 'distância com a luz acesa', un: 'km', tam: 2, ler: n16 },
-  0x31: { nome: 'distância desde que a memória de falhas foi apagada', un: 'km', tam: 2, ler: n16 },
-  0x30: { nome: 'aquecimentos desde que a memória foi apagada', un: '', tam: 1, ler: (a) => a },
+export const VERSAO = 'ensaio 5';
+export const PASSOS = {
+  adaptador: 'Falando com o adaptador',
+  carro: 'Chamando o carro',
+  ficha: 'Vendo que carro é',
+  falhas: 'Lendo as falhas',
+  retrato: 'Lendo o retrato da falha',
+  sensores: 'Lendo os sensores',
+  testes: 'Vendo os testes que o carro faz sozinho',
+  cambio: 'Procurando o câmbio I\u2011Motion',
 };
-const ORDEM = [0x0c, 0x05, 0x04, 0x0b, 0x10, 0x11, 0x06, 0x07, 0x08, 0x09, 0x44, 0x0e, 0x0d, 0x0f, 0x5c, 0x23, 0x3c, 0x33, 0x42, 0x52, 0x2f, 0x1f, 0x21, 0x31, 0x30];
-const NO_RETRATO = [0x0c, 0x05, 0x04, 0x0b, 0x10, 0x11, 0x06, 0x07, 0x08, 0x09, 0x0e, 0x0d, 0x0f];
-const SEM_MAPA = [0x0c, 0x05, 0x04, 0x0b, 0x11, 0x06, 0x07, 0x0d]; // o carro não disse o que oferece: tenta o básico
+const SEMPRE = ['adaptador', 'carro', 'ficha', 'falhas', 'retrato', 'sensores'];
 
-const MALHA = {
-  1: 'aberta, motor ainda frio',
-  2: 'fechada, a sonda corrige a mistura',
-  4: 'aberta, carga alta ou desaceleração',
-  8: 'aberta por falha no sistema',
-  16: 'fechada, com falha em uma sonda',
-};
-const COMBUSTIVEL = {
-  1: 'gasolina', 3: 'etanol', 4: 'diesel', 5: 'GLP', 6: 'GNV', 8: 'elétrico', 9: 'bicombustível, usando gasolina', 11: 'bicombustível, usando etanol',
-  13: 'bicombustível, usando GNV', 17: 'híbrido a gasolina', 18: 'híbrido a etanol', 19: 'híbrido a diesel',
-};
-const NORMA = { 1: 'OBD-II (EUA)', 6: 'EOBD (Europa)', 7: 'EOBD e OBD-II', 10: 'JOBD (Japão)', 28: 'OBDBr-1', 29: 'OBDBr-2' };
+// Bateria de 12 V não passa disso nem com o alternador descontrolado; caminhão e ônibus começam em 24.
+const TENSAO_DE_24 = 18;
 
-const CONTINUOS = ['falha de combustão', 'sistema de combustível', 'componentes elétricos'];
-const DE_FAISCA = ['catalisador', 'aquecimento do catalisador', 'vapor do combustível (cânister)', 'ar secundário', null, 'sonda lambda', 'aquecedor da sonda', 'EGR ou comando variável'];
-const DE_COMPRESSAO = ['catalisador (NMHC)', 'NOx (SCR)', null, 'pressão do turbo', null, 'sensor dos gases', 'filtro de partículas', 'EGR ou comando variável'];
-
-const arredondar = (x, casas = 0) => Math.round(x * 10 ** casas) / 10 ** casas + 0; // + 0: nunca "-0"
-const medida = (pid, s, x) => ({ pid, nome: s.nome, un: s.un, valor: arredondar(x, s.casas), ...(s.casas ? { casas: s.casas } : {}), ...(s.sinal ? { sinal: true } : {}) });
-
-export function lerSensor(pid, dados) {
-  const s = SENSORES[pid];
-  if (!s || dados.length < s.tam) return null;
-  return medida(pid, s, s.ler(...dados));
-}
-
-// Testes internos do carro (0101): só os que ele tem, e se já rodaram depois da última vez que apagaram as falhas.
-export function lerTestes([, , , b, c, d]) {
-  if (b === undefined) return null;
-  const lista = CONTINUOS.map((nome, i) => (b & (1 << i) ? { nome, completo: !(b & (0x10 << i)) } : null));
-  const outros = b & 0x08 ? DE_COMPRESSAO : DE_FAISCA;
-  if (d !== undefined) outros.forEach((nome, i) => lista.push(nome && c & (1 << i) ? { nome, completo: !(d & (1 << i)) } : null));
-  return lista.filter(Boolean);
-}
-
-// Sondas convencionais (PIDs 14 a 1B): a posição depende do mapa que o carro usa (13 = dois bancos; 1D = quatro).
-export function nomeDaSonda(i, quatroBancos = false) {
-  const banco = quatroBancos ? (i >> 1) + 1 : i < 4 ? 1 : 2;
-  const n = quatroBancos ? (i & 1) + 1 : (i % 4) + 1;
-  const onde = { 1: 'antes do catalisador', 2: 'depois do catalisador' }[n];
-  return `sonda ${n}${onde ? ` (${onde})` : ''}${banco > 1 ? `, banco ${banco}` : ''}`;
-}
-
-// Letras do modo 09. No CAN a resposta vem inteira; na linha K, em pedaços numerados de 4 letras (5 no chassi, 4 em cada número da central).
-// Faltou pedaço: nada feito, porque número pela metade não é número.
-export function letrasDoModo9(msgs = [], pid, can) {
-  const partes = msgs.filter((m) => m[0] === 0x49 && m[1] === pid).sort((a, b) => a[2] - b[2]);
-  const inteira = can ? partes.every((m) => !m.incompleta) : partes.length % (pid === 0x02 ? 5 : 4) === 0 && partes.every((m, i) => m[2] === i + 1);
-  return inteira ? partes.flatMap((m) => m.slice(3)) : [];
-}
-
-// A central pode ter mais de um número. Cada um ocupa 16 letras, completadas com zeros.
-export function numeroDaCentral(letras) {
-  const numeros = [];
-  for (let i = 0; i < letras.length; i += 16) numeros.push(ascii(letras.slice(i, i + 16)));
-  return numeros.filter(Boolean).join(' + ') || null;
-}
+const VOLTAS = 8; // quantas vezes repete os sensores rápidos, para ver se estão firmes
+const SEGUNDOS_DE_VOLTAS = 8; // na linha K, que é lenta, para antes
 
 async function tentar(elm, cmd, timeout) {
   try {
@@ -143,21 +72,49 @@ export async function acordarAdaptador(elm) {
   return { versao: versao && !versao.includes('?') ? versao : null, tensao: v ? Number(v[1]) : null };
 }
 
-export async function lerMotor(elm, { aoPasso, agora = () => new Date() } = {}) {
+export async function lerMotor(elm, opcoes) {
+  try {
+    return await lerTudo(elm, opcoes);
+  } finally {
+    descartarChassi(elm.log); // de novo, no fim: uma resposta atrasada também sai, tenha a leitura terminado ou não
+  }
+}
+
+// Só o câmbio, sem repetir o motor: para quando ele não respondeu na leitura (r). Nunca falha: o que deu errado vira o estado do câmbio.
+export async function relerCambio(elm, r, { aoPasso } = {}) {
+  const passo = (i, id) => aoPasso?.({ i, de: 2, texto: PASSOS[id], id });
+  const nada = (estado) => ({ estado, sistema: null, caminho: null, identificacao: null, falhas: null, valores: [] });
+  try {
+    passo(0, 'adaptador');
+    const adaptador = await acordarAdaptador(elm);
+    if (!adaptador) return nada('sem adaptador');
+    passo(1, 'cambio');
+    const can = ehCAN(r.rede?.numero);
+    if (can && !(await ligarCarro(elm)).ok) return nada('não respondeu'); // na rede CAN, o adaptador precisa achar o carro antes
+    return await lerCambioVW(elm, { can, modelo: r.carro?.modelo });
+  } catch {
+    return nada('caiu');
+  }
+}
+
+async function lerTudo(elm, { aoPasso, agora = () => new Date() } = {}) {
   const r = {
     versao: VERSAO, quando: agora().toISOString(), ok: false, etapa: null, motivo: null, adaptador: null, rede: null, modulos: [], motor: null,
+    carro: null, combustivel: null, compressao: null, norma: null, central: null,
     motorLigado: null, luz: null, contagem: null, falhas: [], listas: {}, retrato: { estado: 'sem resposta', codigo: null, valores: [] },
-    sensores: [], sondas: [], malha: null, combustivel: null, norma: null, testes: null, central: null, carro: null, segundos: null,
+    sensores: [], sondas: [], variacao: [], malha: null, testes: null, queima: null, viagens: null, cambio: null, segundos: null,
   };
   const inicio = Date.now();
-  const passo = (i) => aoPasso?.({ i, de: PASSOS.length, texto: PASSOS[i] });
+  let passos = SEMPRE;
+  const passo = (id) => aoPasso?.({ i: passos.indexOf(id), de: passos.length, texto: PASSOS[id], id });
   const parar = (etapa, motivo) => Object.assign(r, { etapa, motivo, segundos: Math.round((Date.now() - inicio) / 1000) });
 
-  passo(0);
+  passo('adaptador');
   r.adaptador = await acordarAdaptador(elm);
   if (!r.adaptador) return parar('adaptador-mudo', 'o adaptador não respondeu');
+  if (r.adaptador.tensao >= TENSAO_DE_24) return parar('voltagem', `${r.adaptador.tensao} V na tomada`);
 
-  passo(1);
+  passo('carro');
   const carro = await ligarCarro(elm);
   if (!carro.ok) return parar('carro-mudo', carro.motivo);
   r.rede = { numero: carro.numero, nome: carro.nome };
@@ -167,7 +124,7 @@ export async function lerMotor(elm, { aoPasso, agora = () => new Date() } = {}) 
 
   // o que cada módulo oferece, para só pedir o que existe
   const oferece = new Map();
-  for (const base of [0x00, 0x20, 0x40]) {
+  for (const base of [0x00, 0x20, 0x40, 0x60, 0x80, 0xa0]) {
     if (base && ![...oferece.values()].some((s) => s.has(base))) break;
     const resp = await pedir(`01${hex2(base)}`);
     for (const id of resp.porId.keys()) {
@@ -181,16 +138,28 @@ export async function lerMotor(elm, { aoPasso, agora = () => new Date() } = {}) 
   r.motor = r.modulos.find((id) => oferece.get(id).has(0x0c)) ?? r.modulos[0] ?? null;
   const doMotor = oferece.get(r.motor);
   const mapa = doMotor?.size ? doMotor : null;
+  const ler = async (pid) => achar(await pedir(`01${hex2(pid)}`), r.motor, 1, pid)?.slice(2);
+  const tabela = async (pid, nomes, outro) => {
+    const t = mapa?.has(pid) ? (await ler(pid))?.[0] : 0;
+    return t ? nomes[t] ?? `${outro} ${t}` : null;
+  };
 
-  passo(2);
-  const st = await pedir('0101');
-  const status = achar(st, r.motor, 1, 0x01);
+  passo('ficha');
+  await lerIdentidade(elm, r, { can, protocolo: carro.numero, ano: agora().getFullYear() });
+  r.combustivel = await tabela(0x51, COMBUSTIVEL, 'tipo');
+  r.norma = await tabela(0x1c, NORMA, 'código');
+  const status = achar(await pedir('0101'), r.motor, 1, 0x01); // aqui, porque também diz se o motor é diesel
   if (status) {
     const s = lerStatus(status);
     r.luz = s?.luzAcesa ?? null;
     r.contagem = s?.falhas ?? null;
     r.testes = lerTestes(status);
+    r.compressao = ehCompressao(status);
   }
+  const comIMotion = podeTerIMotion(r.carro) && !ehDiesel(r); // Amarok não teve I-Motion
+  passos = [...SEMPRE, ...(can ? ['testes'] : []), ...(comIMotion ? ['cambio'] : [])];
+
+  passo('falhas');
   const porChave = new Map();
   for (const [modo, tipo] of [['03', 'confirmada'], ['07', 'pendente'], ['0A', 'permanente']]) {
     const resp = await pedir(modo);
@@ -220,16 +189,19 @@ export async function lerMotor(elm, { aoPasso, agora = () => new Date() } = {}) 
   const confirmadas = r.falhas.filter((f) => f.modulo === r.motor && f.tipos.includes('confirmada')).length;
   if (r.listas.confirmada === 'lida' && r.contagem > confirmadas) r.listas.confirmada = 'cortada';
 
-  passo(3);
+  passo('retrato');
   const dono = achar(await pedir('020200'), r.motor, 2, 0x02);
   if (dono) {
     const [a, b] = dono.slice(-2);
     r.retrato.estado = 'lida';
     if (a || b) {
       r.retrato.codigo = codigoDTC(a, b);
-      const m = achar(await pedir('020000'), r.motor, 2, 0x00);
-      const bits = m?.slice(-4);
-      const tem = (pid) => !bits || Boolean(bits[(pid - 1) >> 3] & (0x80 >> ((pid - 1) & 7)));
+      const bits = new Map();
+      for (const base of [0x00, 0x20, 0x40]) {
+        if (base && !((bits.get(base - 0x20)?.[3] ?? 0) & 1)) break; // o último bit de cada mapa diz se há mais uma página
+        bits.set(base, achar(await pedir(`02${hex2(base)}00`), r.motor, 2, base)?.slice(-4));
+      }
+      const tem = (pid) => (bits.get(0) ? Boolean((bits.get((pid - 1) & 0xe0)?.[((pid - 1) & 0x1f) >> 3] ?? 0) & (0x80 >> ((pid - 1) & 7))) : pid <= 0x20);
       for (const pid of NO_RETRATO.filter(tem)) {
         const q = achar(await pedir(`02${hex2(pid)}00`), r.motor, 2, pid);
         const v = q && lerSensor(pid, q.slice(-SENSORES[pid].tam));
@@ -238,51 +210,97 @@ export async function lerMotor(elm, { aoPasso, agora = () => new Date() } = {}) 
     }
   }
 
-  passo(4);
-  const ler = async (pid) => achar(await pedir(`01${hex2(pid)}`), r.motor, 1, pid)?.slice(2);
+  passo('sensores');
   for (const pid of mapa ? ORDEM.filter((p) => mapa.has(p)) : SEM_MAPA) {
     const dados = await ler(pid);
     const v = dados && lerSensor(pid, dados);
     if (v) r.sensores.push(v);
   }
   if (mapa) {
-    for (let i = 0; i < 8; i++) {
-      if (!mapa.has(0x14 + i)) continue;
-      const d = await ler(0x14 + i);
-      if (d?.length >= 1) r.sondas.push(medida(0x14 + i, { nome: nomeDaSonda(i, mapa.has(0x1d) && !mapa.has(0x13)), un: 'V', casas: 2 }, d[0] / 200));
+    const quatroBancos = mapa.has(0x1d) && !mapa.has(0x13);
+    for (const base of [0x14, 0x24, 0x34]) {
+      for (let pid = base; pid < base + 8; pid++) {
+        const v = mapa.has(pid) ? lerSonda(pid, await ler(pid), quatroBancos) : null;
+        if (v) r.sondas.push(v);
+      }
     }
+    for (const pid of [0x78, 0x79]) if (mapa.has(pid)) r.sensores.push(...lerEscapamento(pid, await ler(pid)));
     if (mapa.has(0x03)) r.malha = MALHA[(await ler(0x03))?.[0]] ?? null;
-    if (mapa.has(0x51)) {
-      const t = (await ler(0x51))?.[0];
-      r.combustivel = t ? COMBUSTIVEL[t] ?? `tipo ${t}` : null;
-    }
-    if (mapa.has(0x1c)) {
-      const t = (await ler(0x1c))?.[0];
-      r.norma = t ? NORMA[t] ?? `código ${t}` : null;
-    }
   }
-  // Que carro é. Fica por último: se a ligação cair só aqui, a leitura já está inteira. E depois do chassi não sai mais nenhum pedido.
-  try {
-    r.central = numeroDaCentral(letrasDoModo9((await pedir('0904')).porId.get(r.motor), 0x04, can));
-    for (const msgs of (await pedir('0902')).porId.values()) r.carro ??= marcaEAno(ascii(letrasDoModo9(msgs, 0x02, can)), agora().getFullYear());
-  } catch {
-    // o que não veio fica AUSENTE
-  } finally {
-    descartarChassi(elm.log);
-  }
-
   const rpm = r.sensores.find((s) => s.pid === 0x0c)?.valor;
   r.motorLigado = rpm === undefined ? null : rpm > 400;
-  r.ok = true;
+  if (r.motorLigado) r.variacao = await repetir(r, ler);
+  r.ok = true; // daqui em diante é a mais: se a ligação cair, o que já veio vale
+
+  try {
+    if (can) {
+      passo('testes');
+      await lerTestesDoCarro(r, pedir);
+    }
+    if (comIMotion) {
+      passo('cambio');
+      r.cambio = await lerCambioVW(elm, { can, modelo: r.carro?.modelo });
+    }
+  } catch {
+    if (comIMotion) r.cambio ??= { estado: 'caiu', sistema: null, caminho: null, identificacao: null, falhas: null, valores: [] };
+  }
   r.segundos = Math.round((Date.now() - inicio) / 1000);
   return r;
 }
 
-// Resumo em uma palavra, para a tela e para a lista de leituras.
-export function veredito(r) {
-  if (!r.ok) return 'parou';
-  if (r.falhas.some((f) => f.tipos.some((t) => t !== 'pendente'))) return 'falha';
-  if (r.listas.confirmada !== 'lida') return 'incompleta';
-  if (r.falhas.length) return 'pendente';
-  return 'limpa';
+// A ficha de fábrica: o número da central e, do chassi, só a marca, o ano-modelo e o modelo provável. O número do chassi sai do registro
+// antes do pedido seguinte. Carro que cala aqui não perde a leitura: a ficha fica AUSENTE, e o resto continua.
+async function lerIdentidade(elm, r, { can, protocolo, ano }) {
+  const pedir = async (cmd) => mensagens(await tentar(elm, cmd, 6000), protocolo).porId;
+  r.central = numeroDaCentral(letrasDoModo9((await pedir('0904')).get(r.motor), 0x04, can));
+  try {
+    for (const msgs of (await pedir('0902')).values()) {
+      const chassi = ascii(letrasDoModo9(msgs, 0x02, can));
+      const quem = marcaEAno(chassi, ano);
+      if (quem) r.carro ??= { ...quem, modelo: modeloDoChassi(chassi) };
+    }
+    // Esgotou o tempo: a resposta pode chegar atrasada. Conversa um instante só com o adaptador antes de perguntar outra coisa ao carro.
+    if (elm.log.at(-1)?.dir === '!') await tentar(elm, 'ATI', 3000);
+  } finally {
+    descartarChassi(elm.log);
+  }
+}
+
+// Os mesmos poucos sensores, várias vezes seguidas: um número só não diz se a marcha lenta falha ou se a sonda trabalha.
+async function repetir(r, ler) {
+  const daFrente = r.sondas.find((s) => s.nome.startsWith('sonda 1'))?.pid;
+  const pids = [0x0c, 0x0b, 0x06, daFrente].filter((pid) => pid && [...r.sensores, ...r.sondas].some((s) => s.pid === pid));
+  const vistos = new Map(pids.map((pid) => [pid, []]));
+  const inicio = Date.now();
+  for (let volta = 0; volta < VOLTAS && Date.now() - inicio < SEGUNDOS_DE_VOLTAS * 1000; volta++) {
+    for (const pid of pids) {
+      const dados = await ler(pid);
+      const v = dados && (pid === daFrente ? lerSonda(pid, dados) : lerSensor(pid, dados));
+      if (v) vistos.get(pid).push(v);
+    }
+  }
+  return [...vistos.values()].filter((l) => l.length > 2).map((l) => {
+    const valores = l.map((v) => v.valor);
+    const { valor: _, ...qual } = l[0];
+    return { ...qual, min: Math.min(...valores), max: Math.max(...valores), n: l.length };
+  });
+}
+
+// O que o carro mede sozinho enquanto anda, só na rede CAN: queimas que falharam em cada cilindro e quantas viagens foram longas.
+async function lerTestesDoCarro(r, pedir) {
+  const doMotor = async (cmd) => (await pedir(cmd)).porId.get(r.motor)?.[0];
+  if (!ehDiesel(r)) {
+    const mapa = await doMotor('06A0');
+    if (mapa?.[0] === 0x46 && mapa.length >= 6) {
+      const cilindros = [];
+      for (let c = 1; c <= 12; c++) {
+        if (!(mapa[2 + (c >> 3)] & (0x80 >> (c & 7)))) continue; // o bit 0 é o A1, o geral; o cilindro 1 é o A2
+        const q = lerQueima(await doMotor(`06${hex2(0xa1 + c)}`));
+        if (q) cilindros.push(q);
+      }
+      r.queima = cilindros.length ? cilindros : null;
+    }
+  }
+  r.viagens = lerViagens(await doMotor(ehDiesel(r) ? '090B' : '0908'));
+  if (r.viagens) r.viagens.parte = r.viagens.partidas ? arredondar(r.viagens.longas / r.viagens.partidas, 2) : null;
 }
