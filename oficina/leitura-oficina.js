@@ -2,7 +2,7 @@
 //   1. o adaptador e o carro respondem (tomada de 24 V: para na hora, porque o adaptador é de 12 V);
 //   2. a ficha de fábrica: marca, ano-modelo, modelo provável, combustível, norma e número da central (o chassi em si não fica, ver chassi.js);
 //   3. as falhas, o retrato, os sensores e os testes que o carro faz sozinho;
-//   4. o que a ficha pede: hoje, o câmbio I-Motion nos Volkswagen que podem ter um.
+//   4. o que a ficha pede: o câmbio I-Motion nos Volkswagen que podem ter um e os outros módulos (ABS, airbag, painel…), nos endereços da marca.
 //
 // Cada lista de falhas sai com um estado, porque são coisas diferentes:
 //   'lida'           o carro respondeu (a lista vazia quer dizer "nenhuma falha")
@@ -14,12 +14,14 @@ import { ligarCarro } from '../src/leitura.js';
 import { ascii, codigoDTC, ehCAN, hex2, lerDTCs, lerStatus, mensagens } from '../src/protocolo.js';
 import { lerCambioVW, podeTerIMotion } from './cambio-vw.js';
 import { descartarChassi, marcaEAno } from './chassi.js';
+import { lerOutrosModulos } from './modulos.js';
 import { modeloDoChassi } from './saber/modelos.js';
+import { nomeDoModulo, temLinhaKDaVW } from './saber/modulos.js';
 import {
   COMBUSTIVEL, MALHA, NO_RETRATO, NORMA, ORDEM, SEM_MAPA, SENSORES, arredondar, ehCompressao, ehDiesel, lerEscapamento, lerQueima, lerSensor, lerSonda, lerTestes, lerViagens, letrasDoModo9, numeroDaCentral,
 } from './sensores.js';
 
-export const VERSAO = 'ensaio 5';
+export const VERSAO = 'ensaio 6';
 export const PASSOS = {
   adaptador: 'Falando com o adaptador',
   carro: 'Chamando o carro',
@@ -29,6 +31,7 @@ export const PASSOS = {
   sensores: 'Lendo os sensores',
   testes: 'Vendo os testes que o carro faz sozinho',
   cambio: 'Procurando o câmbio I\u2011Motion',
+  outros: 'Procurando os outros módulos',
 };
 const SEMPRE = ['adaptador', 'carro', 'ficha', 'falhas', 'retrato', 'sensores'];
 
@@ -72,6 +75,7 @@ export async function acordarAdaptador(elm) {
   return { versao: versao && !versao.includes('?') ? versao : null, tensao: v ? Number(v[1]) : null };
 }
 
+// aoPasso({ i, de, texto, id, achados }): achados são os módulos que já responderam. sinal: AbortSignal que encerra a busca deles, e só ela.
 export async function lerMotor(elm, opcoes) {
   try {
     return await lerTudo(elm, opcoes);
@@ -97,16 +101,16 @@ export async function relerCambio(elm, r, { aoPasso } = {}) {
   }
 }
 
-async function lerTudo(elm, { aoPasso, agora = () => new Date() } = {}) {
+async function lerTudo(elm, { aoPasso, sinal, agora = () => new Date() } = {}) {
   const r = {
     versao: VERSAO, quando: agora().toISOString(), ok: false, etapa: null, motivo: null, adaptador: null, rede: null, modulos: [], motor: null,
     carro: null, combustivel: null, compressao: null, norma: null, central: null,
     motorLigado: null, luz: null, contagem: null, falhas: [], listas: {}, retrato: { estado: 'sem resposta', codigo: null, valores: [] },
-    sensores: [], sondas: [], variacao: [], malha: null, testes: null, queima: null, viagens: null, cambio: null, segundos: null,
+    sensores: [], sondas: [], variacao: [], malha: null, testes: null, queima: null, viagens: null, cambio: null, outros: null, segundos: null,
   };
   const inicio = Date.now();
   let passos = SEMPRE;
-  const passo = (id) => aoPasso?.({ i: passos.indexOf(id), de: passos.length, texto: PASSOS[id], id });
+  const passo = (id, achados = []) => aoPasso?.({ i: passos.indexOf(id), de: passos.length, texto: PASSOS[id], id, achados });
   const parar = (etapa, motivo) => Object.assign(r, { etapa, motivo, segundos: Math.round((Date.now() - inicio) / 1000) });
 
   passo('adaptador');
@@ -157,7 +161,8 @@ async function lerTudo(elm, { aoPasso, agora = () => new Date() } = {}) {
     r.compressao = ehCompressao(status);
   }
   const comIMotion = podeTerIMotion(r.carro) && !ehDiesel(r); // Amarok não teve I-Motion
-  passos = [...SEMPRE, ...(can ? ['testes'] : []), ...(comIMotion ? ['cambio'] : [])];
+  const comOutros = can || temLinhaKDaVW(r.carro?.marca);
+  passos = [...SEMPRE, ...(can ? ['testes'] : []), ...(comIMotion ? ['cambio'] : []), ...(comOutros ? ['outros'] : [])];
 
   passo('falhas');
   const porChave = new Map();
@@ -241,8 +246,15 @@ async function lerTudo(elm, { aoPasso, agora = () => new Date() } = {}) {
       passo('cambio');
       r.cambio = await lerCambioVW(elm, { can, modelo: r.carro?.modelo });
     }
+    if (comOutros) passo('outros');
+    r.outros = await lerOutrosModulos(elm, {
+      numero: carro.numero, marca: r.carro?.marca, comCambio: !comIMotion, sinal,
+      andando: r.sensores.find((s) => s.pid === 0x0d)?.valor > 0, // com o carro parado: é a hora de conversar com o freio e a direção
+      aoAchar: (modulos) => passo('outros', modulos.map(nomeDoModulo)),
+    });
   } catch {
     if (comIMotion) r.cambio ??= { estado: 'caiu', sistema: null, caminho: null, identificacao: null, falhas: null, valores: [] };
+    r.outros ??= { estado: 'caiu', motivo: null, modulos: [], calados: [] };
   }
   r.segundos = Math.round((Date.now() - inicio) / 1000);
   return r;

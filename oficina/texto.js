@@ -6,6 +6,7 @@ import { nomeDaFalha } from './falhas.js';
 import { dataHora, emFrase, minuscula, num, numero, plural, valor } from './formato.js';
 import { VERSAO } from './leitura-oficina.js';
 import { falhaDoCambio } from './saber/cambio.js';
+import { falhaDoModulo, nomeDoModulo, TIPO_DO_DEFEITO } from './saber/modulos.js';
 import { ehDiesel } from './sensores.js';
 
 export const COMBUSTIVEIS = ['Gasolina', 'Etanol', 'Misturado', 'GNV', 'Diesel', 'Não sei'];
@@ -68,7 +69,27 @@ export function navegador(marcas = []) {
 const CAMBIO = /^(7E9|18|18DAF118)$/;
 const cambioRespondeu = (r) => r.modulos.some((id) => CAMBIO.test(id));
 const cambioLido = (r) => r.cambio?.estado === 'lido'; // o I-Motion, lido no módulo dele
-export const foraDoAlcance = (r) => [...(cambioLido(r) ? [] : [cambioRespondeu(r) ? 'detalhes do câmbio' : 'câmbio']), 'ABS', 'airbag', 'painel'];
+
+// O câmbio, o ABS, o airbag e o painel que não deram a lista de falhas nesta leitura, e o porquê.
+const deuALista = (r, nome) => Boolean(r.outros?.modulos.some((m) => m.nome === nome && m.falhas));
+export const foraDoAlcance = (r) => [
+  ...(cambioLido(r) || deuALista(r, 'câmbio') ? [] : [cambioRespondeu(r) ? 'detalhes do câmbio' : 'câmbio']),
+  ...['ABS', 'airbag', 'painel'].filter((nome) => !deuALista(r, nome)),
+];
+const PAROU = { pessoa: 'você parou a busca antes do fim', tempo: 'a busca parou aos 45 segundos', andando: 'só procuro com o carro parado', rede: 'a rede deste carro só me deixa falar com o motor' };
+export function porqueNaoLeu({ outros }) {
+  if (outros === undefined) return 'a versão que fez esta leitura ainda não procurava'; // leitura guardada antes do ensaio 6
+  const { estado, motivo } = outros;
+  if (estado === 'lido') return 'procurei, e a lista de falhas não veio';
+  if (estado === 'caiu') return 'a ligação caiu durante a busca';
+  if (estado === 'adaptador') return 'este adaptador não consegue chamar os outros módulos';
+  return PAROU[motivo];
+}
+// "ABS e painel (procurei, e a lista de falhas não veio)". O câmbio I-Motion que não respondeu já tem a frase dele em ausentes().
+export function naoLidos(r) {
+  const fora = foraDoAlcance(r).filter((x) => !r.cambio || !x.includes('câmbio'));
+  return fora.length ? `${emFrase(fora)} (${porqueNaoLeu(r)})` : '';
+}
 
 // O câmbio que não entrou na leitura. Diz o que foi tentado e por onde seguir. null: não há o que dizer.
 // leitor: mostrar o caminho até o leitor do I-Motion deste site. repetir: esta página pode tentar de novo. \u2011 é o hífen que não quebra a linha.
@@ -91,10 +112,11 @@ export function avisoDoCambio({ queixas, leitura: r }) {
     return { titulo: 'O câmbio não foi lido', texto: porque, leitor: queixa, repetir: true };
   }
   if (!queixa) return null;
+  if (deuALista(r, 'câmbio')) return { titulo: 'O câmbio já foi lido junto', texto: 'O que ele guarda está no levantamento. Falha de agora está também nos alertas.', leitor: false };
   const leitor = !marca || marca === 'Volkswagen';
   const [titulo, porque] = cambioRespondeu(r)
     ? ['Do câmbio, esta leitura só traz o básico', 'Os detalhes ficam no módulo dele.']
-    : ['O defeito do câmbio não aparece nesta leitura', 'Ela é só do motor.'];
+    : ['O defeito do câmbio não aparece nesta leitura', r.outros?.estado === 'lido' ? 'Procurei o módulo dele, e ninguém respondeu.' : 'Ela não chegou ao módulo dele.'];
   const saida = leitor
     ? `Para Volkswagen I\u2011Motion, ${DO_LEITOR}`
     : marca === 'Fiat'
@@ -156,8 +178,26 @@ function linhasDoCambio(r) {
   ];
 }
 
-// O levantamento em uma linha: só o que está fora. O que está em ordem fica na tela.
-function linhaDoLevantamento(exames) {
+// "presente agora, acendeu a luz dele, circuito aberto": o que o módulo diz da falha que guarda.
+export const estadoNoModulo = (f) => [f.situacao ?? 'estado AUSENTE', f.acesa && 'acendeu a luz dele', TIPO_DO_DEFEITO[f.tipo]].filter(Boolean).join(', ');
+function linhasDosModulos(r) {
+  const { modulos = [] } = r.outros ?? {};
+  if (!modulos.length) return [];
+  const quem = (m) => (m.nome ? `${m.nome} (${m.endereco})` : nomeDoModulo(m));
+  const vazios = modulos.filter((m) => m.falhas && !m.falhas.length);
+  const calados = modulos.filter((m) => !m.falhas);
+  return [
+    '',
+    `*Outros módulos que responderam (${modulos.length}):*`,
+    ...modulos.flatMap((m) => (m.falhas ?? []).map((f) => `• ${quem(m)}: ${f.codigo}${f.tipo && f.tipo !== '00' ? `-${f.tipo}` : ''} (${estadoNoModulo(f)}): ${falhaDoModulo(f.codigo, r.carro?.marca).texto}`)),
+    ...(vazios.length ? [`• nenhuma falha: ${vazios.map(quem).join(', ')}`] : []),
+    ...(calados.length ? [`• sem a lista de falhas: ${calados.map((m) => `${quem(m)}${m.quantas ? `, diz ter ${m.quantas}` : ''}`).join(', ')}`] : []),
+  ];
+}
+
+// O levantamento em uma linha: só o que está fora. O que está em ordem fica na tela. Os outros módulos têm bloco próprio.
+function linhaDoLevantamento(todos) {
+  const exames = todos.filter((e) => !e.modulo);
   const de = (tom) => exames.filter((e) => e.tom === tom).map((e) => `${minuscula(e.nome)} (${e.valor}, ${e.estado})`);
   const [vermelho, amarelo] = [de('defeito'), de('atencao')];
   const bons = exames.filter((e) => e.tom === 'bom').length;
@@ -196,7 +236,7 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
       t.push(`• ${f.codigo} (${emFrase(f.tipos)}${m ? `, módulo ${m}` : ''}): ${nomeDaFalha(f.codigo).texto}`);
     }
   } else t.push(`*Falhas:* ${r.listas.confirmada === 'lida' ? 'nenhuma guardada no motor' : 'AUSENTE'}`);
-  t.push(...linhasDoCambio(r));
+  t.push(...linhasDoCambio(r), ...linhasDosModulos(r));
 
   if (r.retrato.codigo) t.push('', `*Retrato do momento da ${r.retrato.codigo}:*`, emLinha(r.retrato.valores) || 'AUSENTE');
   const agora = medidas(r);
@@ -224,7 +264,8 @@ export function textoDaLeitura(r, caso, { log = [], aparelho = null, fuso, simul
 
   const aus = ausentes(r);
   t.push('', ...(aus.length ? [`*AUSENTE:* ${aus.join('; ')}`] : []));
-  t.push(`*Não foi lido:* ${foraDoAlcance(r).join(', ')}`, 'Só leitura, nada foi apagado. Sem chassi e sem placa.', '');
+  if (naoLidos(r)) t.push(`*Não foi lido:* ${naoLidos(r)}`);
+  t.push('Só leitura, nada foi apagado. Sem chassi e sem placa.', '');
 
   const tecnico = [
     r.rede?.nome,
@@ -258,9 +299,15 @@ export function textoParaODono(r, caso, { fuso, simulado = false } = {}) {
     if (evita.length) t.push(`*Como evitar:* ${evita.join(' ')}`);
   } else if (c) t.push(`*Onde está:* ${minuscula(c.titulo)}. A causa ainda não se sabe: precisa de teste na oficina.`);
   if (mais.length) t.push(`*Também apareceu:* ${mais.map((x) => minuscula(x.causa.titulo)).join('; ')}.`);
-  const bons = d.exames.filter((e) => e.tom === 'bom' && e.id !== 'memoria').map((e) => minuscula(e.nome).replace(/ \([A-Z]+\)/, '')); // "pressão no coletor (MAP)": a sigla não diz nada a ele
-  if (bons.length) t.push('', `*Em ordem:* ${emFrase(bons)}.`);
-  t.push(`*Esta leitura não vê:* ${emFrase(foraDoAlcance(r))}.`, '', c ? 'Isto é uma pista tirada da leitura, ainda sem o teste no carro. Não é orçamento.' : 'Isto é só a leitura do computador do carro. Não é revisão nem orçamento.');
+  const semSigla = (nome) => (nome === 'ABS' ? 'freio ABS' : minuscula(nome).replace(/ \([A-Z]+\)/, '')); // "pressão no coletor (MAP)": a sigla não diz nada a ele
+  const bons = d.exames.filter((e) => e.tom === 'bom' && e.id !== 'memoria' && !e.endereco); // módulo que a página não sabe qual é também não diz nada a ele
+  const nomes = (modulo) => emFrase(bons.filter((e) => Boolean(e.modulo) === modulo).map((e) => semSigla(e.nome)));
+  if (bons.length) t.push('');
+  if (nomes(false)) t.push(`*Em ordem:* ${nomes(false)}.`);
+  if (nomes(true)) t.push(`*Sem falha guardada:* ${nomes(true)}.`);
+  const fora = foraDoAlcance(r).map(semSigla);
+  if (fora.length) t.push(`*Esta leitura não vê:* ${emFrase(fora)}.`);
+  t.push('', c ? 'Isto é uma pista tirada da leitura, ainda sem o teste no carro. Não é orçamento.' : 'Isto é só a leitura do computador do carro. Não é revisão nem orçamento.');
   return t.join('\n');
 }
 

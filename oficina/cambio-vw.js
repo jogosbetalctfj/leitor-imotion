@@ -34,7 +34,7 @@ const VALORES = [
 ];
 
 // Um pedido, com o tempo esgotado contado como silêncio. A ligação perdida sobe para quem chamou.
-async function tentar(elm, cmd, opcoes) {
+export async function tentar(elm, cmd, opcoes) {
   try {
     return await elm.enviar(cmd, opcoes);
   } catch (e) {
@@ -45,10 +45,26 @@ async function tentar(elm, cmd, opcoes) {
 
 // Estado de uma falha em UDS (ISO 14229): bit 0 = falhando agora, bit 2 = pendente, bit 3 = confirmada. Sem nenhum dos três não é falha:
 // há módulo que manda a lista inteira do que sabe testar, com "ainda não testei".
-const estadoUDS = (status) => {
+export const estadoUDS = (status) => {
   const b = parseInt(status, 16);
   return b & 1 ? 'presente agora' : b & 4 ? 'pendente' : b & 8 ? 'guardada' : 'sem falha';
 };
+
+// Um módulo da Volkswagen pela linha K: acorda, diz quem é e dá as falhas. pedir(cmd) segue conversando com ele; quem chamou encerra (ATPC).
+// → { estado: 'lido', identificacao, falhas, pedir }, com falhas como lerDTCsKWP as devolve, ou { estado: 'calado' ou 'não respondeu', palavras, erro }.
+export async function lerPelaLinhaK(elm, onde) {
+  const k = await abrirLinhaK(elm, onde);
+  if (!k.cabecalho) return { estado: k.iniciou ? 'calado' : 'não respondeu', palavras: k.palavras, erro: k.erro };
+  const pedir = async (cmd) => analisar(await tentar(elm, cmd, { ctx: 'kwp', timeout: 5000 }), '4').quadros.find((q) => q.id === k.origem && q.bytes.length)?.bytes ?? null;
+  const id = k.respostaId ?? (await pedir('1A9B'));
+  const identificacao = id?.[0] === 0x5a ? ascii(id.slice(2)).replace(/\s+/g, ' ') : null;
+  await pedir('1089'); // sessão de diagnóstico da VW: sem ela, há módulo que recusa falhas e blocos
+  for (const p of PEDIDOS_FALHAS_K) {
+    const f = await pedir(p);
+    if ([0x58, 0x57, 0x53].includes(f?.[0])) return { estado: 'lido', identificacao, falhas: lerDTCsKWP(f), pedir };
+  }
+  return { estado: 'lido', identificacao, falhas: null, pedir };
+}
 
 // → { estado, sistema, caminho, identificacao, falhas, valores }. estado: 'lido', 'calado' (acordou e não respondeu) ou 'não respondeu'.
 // falhas: null = AUSENTE (o módulo não deu a lista); lista vazia = nenhuma falha guardada.
@@ -63,23 +79,13 @@ export async function lerCambioVW(elm, { can = false, modelo = null } = {}) {
     }
   }
   try {
-    const k = await abrirLinhaK(elm, { endereco: 0x02 });
-    if (!k.cabecalho) return Object.assign(c, { estado: k.iniciou ? 'calado' : 'não respondeu' });
-    Object.assign(c, { estado: 'lido', caminho: 'linha K' });
-    const pedir = async (cmd) => analisar(await tentar(elm, cmd, { ctx: 'kwp', timeout: 5000 }), '4').quadros.find((q) => q.id === k.origem && q.bytes.length)?.bytes ?? null;
-    const id = k.respostaId ?? (await pedir('1A9B'));
-    if (id?.[0] === 0x5a) c.identificacao = ascii(id.slice(2)).replace(/\s+/g, ' ');
-    c.sistema = qualCambio(c.identificacao, modelo);
-    await pedir('1089'); // sessão de diagnóstico da VW: sem ela, há módulo que recusa falhas e blocos
-    for (const p of PEDIDOS_FALHAS_K) {
-      const f = await pedir(p);
-      if (![0x58, 0x57, 0x53].includes(f?.[0])) continue;
-      c.falhas = lerDTCsKWP(f).map((x) => ({ codigo: x.sae, status: x.status, situacao: estadoKWP(x.status)?.situacao ?? null }));
-      break;
-    }
+    const k = await lerPelaLinhaK(elm, { endereco: 0x02 });
+    if (k.estado !== 'lido') return Object.assign(c, { estado: k.estado });
+    const falhas = k.falhas?.map((x) => ({ codigo: x.sae, status: x.status, situacao: estadoKWP(x.status)?.situacao ?? null })) ?? null;
+    Object.assign(c, { estado: 'lido', caminho: 'linha K', identificacao: k.identificacao, sistema: qualCambio(k.identificacao, modelo), falhas });
     if (perfilDoModulo(c.identificacao)) {
       const blocos = new Map();
-      for (const n of new Set(VALORES.map((v) => v.bloco))) blocos.set(n, lerBlocoKWP(await pedir(`21${n.toString(16).toUpperCase().padStart(2, '0')}`))?.campos ?? []);
+      for (const n of new Set(VALORES.map((v) => v.bloco))) blocos.set(n, lerBlocoKWP(await k.pedir(`21${n.toString(16).toUpperCase().padStart(2, '0')}`))?.campos ?? []);
       for (const { bloco, ler, ...v } of VALORES) {
         const valor = ler(blocos.get(bloco));
         if (valor !== null) c.valores.push({ ...v, valor });

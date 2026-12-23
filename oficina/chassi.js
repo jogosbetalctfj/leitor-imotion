@@ -83,6 +83,9 @@ export function marcaEAno(chassi, esteAno = new Date().getFullYear()) {
   return marca || ano ? { marca, ano } : null;
 }
 
+// Painel e outros módulos guardam uma cópia do chassi. A página nunca pede, mas a identificação deles pode trazer junto: sai antes de guardar.
+export const temChassi = (texto) => /[A-HJ-NPR-Z\d]{13}\d{4}/.test(texto ?? '');
+
 // O registro da conversa com o carro é guardado e pode ser mandado: a resposta ao pedido do chassi (0902) sai dele, inteira ou cortada.
 // Resposta sem nenhum número ("NO DATA") não tem chassi e fica. Se o pedido esgotou o tempo, a resposta pode chegar atrasada, em cima
 // das duas seguintes: elas saem também. Pode ser chamada mais de uma vez no mesmo registro.

@@ -1,7 +1,7 @@
 // Carros simulados para a página da oficina: servem para testar a tela sem o carro.
 // TODOS OS DADOS SÃO INVENTADOS. Aproveita o ELM327 simulado do leitor principal e troca só o carro.
 import { TransporteDemo } from '../src/demo-carro.js';
-import { ehCAN, hex2 } from '../src/protocolo.js';
+import { ehCAN, ehCAN11, hex2 } from '../src/protocolo.js';
 
 const n16 = (v) => [(v >> 8) & 0xff, v & 0xff];
 const rpm = (v) => n16(v * 4);
@@ -18,6 +18,8 @@ const MOTOR_QUENTE = {
   0x33: [101], 0x42: volts(14.1), 0x44: n16(32768),
 };
 const PARADO = { ...MOTOR_QUENTE, 0x04: pct(0), 0x0b: [101], 0x0c: rpm(0) }; // chave ligada e motor desligado: o coletor marca a pressão do ar
+// Estados de uma falha em UDS: acontecendo agora e com a luz acesa, acontecendo agora sem luz, só guardada.
+const [ACESA, AGORA, ANTIGA] = [0x8f, 0x0f, 0x08];
 // O câmbio I-Motion que o leitor principal já imita: responde na linha K, no endereço 1A, com três falhas guardadas.
 const CAMBIO_IMOTION = { cambio: 'linhaK', kbK: [0x6b, 0x8f], cabecalhoK: '1A', falhasK: '1800FF00', blocosK: 'marelli', falhasVivoK: true, idK: '0C3927735D  2003MARELLI C348V SQ200' };
 
@@ -65,6 +67,42 @@ export const CARROS = {
       pids: { ...PARADO, 0x03: [0x01, 0x00], 0x05: graus(41), 0x1c: [35], 0x1f: n16(0), 0x31: n16(5200), 0x42: volts(13.2), 0x51: [17], 0x5b: pct(62), 0xa6: [0, 3, 0x60, 0x40] },
       viagens: [60, 1210],
     }],
+  },
+  // Jeep em 29 bits: o motor em ordem e a luz do ABS acesa por um sensor de roda
+  jeep: {
+    proto: '7', tensao: 14.2,
+    modulos: [{ id: '18DAF110', chassi: '988TESTEXLX123456', central: 'SIMULADA-11', luz: false, confirmadas: [], pendentes: [], permanentes: [], status: [0x07, 0x65, 0x00], retrato: null, pids: MOTOR_QUENTE, viagens: [610, 900] }],
+    outros: [
+      { pede: '28', itens: { F187: 'SIMULADA-ABS' }, falhas: [['C0034', 0x62, ACESA]] }, { pede: 'C0', falhas: [['B0028', 0x13, ANTIGA]] }, { pede: '60', falhas: [['U0415', 0x00, AGORA]] },
+      { pede: '30' }, { pede: '18' }, { pede: '40', falhas: [] }, { pede: '9D', falhas: null },
+    ],
+  },
+  // Volkswagen novo: cada módulo responde num endereço que não é o da norma, e o ABS só aparece na busca pela faixa inteira
+  mqb: {
+    proto: '6', tensao: 14.1,
+    modulos: [{ id: '7E8', chassi: '9BWCTECHXNX123456', central: 'SIMULADA-12', luz: false, confirmadas: [], pendentes: [], permanentes: [], status: [0x07, 0x65, 0x00], retrato: null, pids: MOTOR_QUENTE, viagens: [510, 800] }],
+    outros: [
+      { pede: '715', responde: '77F', itens: { F197: 'AirbagVW20', F187: 'SIMULADA-15' }, falhas: [] }, { pede: '713', responde: '77D', itens: { F197: 'ESC', F187: 'SIMULADA-03' }, falhas: [['C1077', 0x11, AGORA], ['U1121', 0x00, ANTIGA], ['C101A', 0x29, 0x50]] },
+      { pede: '714', responde: '77E', itens: { F197: 'KOMBI' }, falhas: [] }, { pede: '712', responde: '77C', itens: { F197: 'EPS_MQB' }, falhas: [] }, { pede: '710', responde: '77A', itens: { F197: 'Gateway' }, falhas: [] },
+    ],
+  },
+  // Hyundai: os módulos falam o jeito antigo (KWP2000), com o número de falha da marca
+  hyundai: {
+    proto: '6', tensao: 14.0,
+    modulos: [{ id: '7E8', chassi: '9BHBG5TESGX123456', central: 'SIMULADA-13', luz: false, confirmadas: [], pendentes: [], permanentes: [], status: [0x07, 0x65, 0x00], retrato: null, pids: MOTOR_QUENTE }],
+    outros: [{ pede: '7D1', responde: '7D9', antigo: true, falhas: [['C1206', 0xe0], ['C1102', 0x20]] }, { pede: '7C6', responde: '7CE', antigo: true, falhas: [] }, { pede: '7A0', responde: '7A8' }],
+  },
+  // três módulos reclamam do ABS, e o ABS não responde: é ele, ou o que o alimenta
+  semAbs: {
+    proto: '6', tensao: 14.1,
+    modulos: [{ id: '7E8', chassi: '9BRBD4TESJX123456', central: 'SIMULADA-14', luz: true, confirmadas: ['U0121'], pendentes: [], permanentes: [], status: [0x07, 0x65, 0x00], retrato: null, pids: MOTOR_QUENTE }],
+    outros: [{ pede: '780', responde: '788' }, { pede: '7C0', responde: '7C8', falhas: [['U0121', 0x87, ACESA]] }, { pede: '7A1', responde: '7A9', falhas: [['U0121', 0x87, AGORA]] }],
+  },
+  // Gol na linha K: motor, ABS, airbag e painel, cada um acordado num endereço
+  linhaK: {
+    proto: '5', tensao: 13.9,
+    modulos: [{ id: 0x10, chassi: '9BWATE5UXCX123456', central: 'SIMULADA-15', luz: false, confirmadas: [], pendentes: [], permanentes: null, status: [0x07, 0x21, 0x00], retrato: null, pids: { ...MOTOR_QUENTE, 0x0b: [36] } }],
+    naLinhaK: { '03': { cabecalho: '28', id: 'SIMULADA-03  ABS', falhas: [[285, 0x60], [532, 0x20]] }, 15: { cabecalho: '58', id: 'SIMULADA-15  AIRBAG', falhas: [] }, 17: { antigo: true } },
   },
   // tomada de 24 V: para antes de perguntar qualquer coisa ao veículo
   caminhao: { proto: 'A', tensao: 27.2, modulos: [] },
@@ -146,10 +184,15 @@ function mapaDePids(pids, base) {
   return base && !nums.some((p) => p > base) ? null : bytes;
 }
 
+// O endereço de um módulo pelo cabeçalho do pedido: "7B0" em 11 bits e, em 29, o miolo de "DA28F1".
+const enderecoDe = (sh) => (/^DA..F1$/.test(sh ?? '') ? sh.slice(2, 4) : sh);
+const PARA_TODOS = new Set([null, '7DF', 'DB33F1']);
+
 export class CarroOficina extends TransporteDemo {
   constructor(carro = CARROS.falhando, { atraso = 20 } = {}) {
-    super({ atraso, cambio: 'nenhum', ...carro.cambioK });
+    super({ atraso, cambio: 'nenhum', finge: carro.finge, ...carro.cambioK });
     this.carro = carro;
+    this.ritmo = atraso;
     this.nome = 'Carro simulado (dados inventados)';
     this.enviados = 0;
   }
@@ -170,7 +213,29 @@ export class CarroOficina extends TransporteDemo {
 
   _at(c) {
     if (c === 'DPN') return [this.achou ? `A${this.carro.proto}` : 'A0'];
+    if (/^ST/.test(c)) this.atraso = c === 'ST14' ? this.ritmo / 6 : this.ritmo; // endereço por endereço, a página pede pressa: aqui também anda mais rápido
+    const passagem = c.match(/^FC(SH|SD|SM)([0-9A-F]+)$/); // "pode mandar o resto", por conta de quem pergunta
+    if (passagem) {
+      if (this.carro.semPassagem) return ['?'];
+      this.e[`fc${passagem[1]}`] = passagem[2];
+      return ['OK'];
+    }
+    if (/^CRA[0-9A-F]{8}$/.test(c)) {
+      this.e.cra = c.slice(3);
+      return ['OK'];
+    }
     return super._at(c);
+  }
+
+  // Sem filtro escolhido, o adaptador só mostra as respostas do OBD padrão.
+  _passa(id) {
+    if (this.e.cra || this.e.cm) return super._passa(id);
+    return id > 0x7ff ? id >> 8 === 0x18daf1 : id >= 0x7e8 && id <= 0x7ef;
+  }
+
+  // Em 11 ou em 29 bits? O adaptador fala no que mandaram (ATSP); sem ordem, no do carro.
+  get rede() {
+    return this.proto === '0' ? this.carro.proto : this.proto;
   }
 
   _responder(linha) {
@@ -183,30 +248,61 @@ export class CarroOficina extends TransporteDemo {
       this.achou = Boolean(this.carro.proto);
     }
     const b = n.match(/../g).map((x) => parseInt(x, 16));
-    const outro = this.carro.outros?.find((m) => m.pede === this.e.sh);
-    const linhas = outro ? this._doOutro(outro, b) : this.carro.modulos.flatMap((m) => this._doModulo(m, b, n));
+    const paraQuem = enderecoDe(this.e.sh);
+    const outro = this.carro.outros?.find((m) => m.pede === paraQuem && (m.pede.length === 3) === ehCAN11(this.rede));
+    const linhas = outro ? this._doOutro(outro, b) : PARA_TODOS.has(this.e.sh) && this.rede === this.carro.proto ? this.carro.modulos.flatMap((m) => this._doModulo(m, b, n)) : [];
     saida.push(...(this.achou ? (linhas.length ? linhas : ['NO DATA']) : ['UNABLE TO CONNECT']));
     return `${this.e.eco ? `${linha}\r` : ''}${saida.join('\r')}\r\r>`;
   }
 
   _doModulo(m, b, pedido) {
     const can = ehCAN(this.carro.proto);
+    if (can && !this._passa(parseInt(m.id, 16))) return [];
     const msgs = this._mensagens(m, b, can);
     if (!can) return msgs.map((d) => this._linhaDaK(m.id, d));
     const q = msgs.flatMap((d) => this._quadros(m.id, d));
     return q.length > 1 && this.carro.corta?.includes(pedido) ? [q[0], q[0]] : q;
   }
 
-  // Os outros módulos do carro falam UDS, cada um no endereço dele: "está aí?" (3E), identificação (22) e falhas (19 02).
-  // falhas: [código, tipo, estado]. Só saem as que têm algum dos estados pedidos, como na norma.
-  _doOutro({ responde, itens = {}, falhas = [] }, [modo, a, b]) {
+  // Os outros módulos do carro, cada um no endereço dele: "está aí?" (3E), identificação (22) e falhas (19 02 e a contagem, 19 01).
+  // falhas: [código, tipo, estado], e só saem as que têm algum dos estados pedidos, como na norma. null: não dá a lista.
+  // antigo: fala KWP2000 (18) no lugar do UDS (19), e aí a falha é [código, estado].
+  _doOutro({ pede, responde = `18DAF1${pede}`, itens = {}, falhas = [], antigo = false }, [modo, a, b]) {
     if (!this._passa(parseInt(responde, 16))) return [];
-    const texto = modo === 0x22 && itens[hex2(a) + hex2(b)];
-    const dados = modo === 0x3e ? [0x7e, 0x00]
-      : texto ? [0x62, a, b, ...[...texto].map((c) => c.charCodeAt(0))]
-        : modo === 0x19 && a === 0x02 ? [0x59, 0x02, 0xff, ...falhas.filter(([, , estado]) => estado & b).flatMap(([codigo, tipo, estado]) => [...bytesDoCodigo(codigo), tipo, estado])]
-          : [0x7f, modo, modo === 0x22 ? 0x31 : 0x11];
-    return this._quadros(responde, dados);
+    const texto = modo === 0x22 && !antigo && itens[hex2(a) + hex2(b)];
+    const letras = (t) => [...t].map((c) => c.charCodeAt(0));
+    const valem = (falhas ?? []).filter(([, , estado]) => antigo || estado & b);
+    let dados = [0x7f, modo, modo === 0x22 && !antigo ? 0x31 : 0x11];
+    if (modo === 0x3e) dados = antigo && a !== undefined ? [0x7f, modo, 0x12] : [0x7e, ...(antigo ? [] : [0x00])];
+    else if (texto) dados = [0x62, a, b, ...letras(texto)];
+    else if (modo === 0x19 && a === 0x02 && falhas && !antigo) dados = [0x59, 0x02, 0xff, ...valem.flatMap(([codigo, tipo, estado]) => [...bytesDoCodigo(codigo), tipo, estado])];
+    else if (modo === 0x19 && a === 0x01 && falhas && !antigo) dados = [0x59, 0x01, 0xff, 0x01, ...n16(valem.length)];
+    else if (modo === 0x18 && falhas && antigo) dados = [0x58, valem.length, ...valem.flatMap(([codigo, estado]) => [...bytesDoCodigo(codigo), estado])];
+    const quadros = this._quadros(responde, dados);
+    // Ninguém disse "pode mandar o resto" no endereço dele: só sai o primeiro pedaço.
+    const sozinho = responde.length === 8 || parseInt(responde, 16) - parseInt(pede, 16) === 8;
+    return sozinho || (this.e.fcSM === '1' && this.e.fcSH === pede) ? quadros : quadros.slice(0, 1);
+  }
+
+  // Os módulos da Volkswagen que acordam pela linha K: { endereço: { cabecalho, id, falhas: [[número, estado]] } }. antigo: fala KW1281, que o adaptador não segue.
+  _atendeK(alvo) {
+    const m = this.carro.naLinhaK?.[alvo];
+    return m ? { kb: m.antigo ? [0x01, 0x8a] : [0xef, 0x8f], kw1281: m.antigo } : super._atendeK(alvo);
+  }
+
+  _linhaK(b) {
+    const m = this.carro.naLinhaK?.[this.iia];
+    if (!m) return super._linhaK(b);
+    const antes = this.kInit ? [] : [this._iniciarK()];
+    if (antes[0]?.includes('ERROR')) return antes;
+    if (this.e.sh?.slice(2, 4) !== m.cabecalho) return [...antes, 'NO DATA'];
+    const [modo, a] = b;
+    const dados = modo === 0x3e ? [0x7e] : modo === 0x10 ? [0x50, a]
+      : modo === 0x1a ? [0x5a, a, ...[...m.id].map((c) => c.charCodeAt(0))]
+        : modo === 0x18 && a === 0x02 && m.falhas ? [0x58, m.falhas.length, ...m.falhas.flatMap(([n, estado]) => [...n16(n), estado])]
+          : [0x7f, modo, 0x11];
+    const q = [...(dados.length <= 63 ? [0x80 | dados.length, 0xf1, parseInt(m.cabecalho, 16)] : [0x80, 0xf1, parseInt(m.cabecalho, 16), dados.length]), ...dados];
+    return [...antes, [...q, q.reduce((s, x) => s + x, 0) & 0xff].map(hex2).join(' ')];
   }
 
   _linhaDaK(id, dados) {

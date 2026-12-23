@@ -2,11 +2,12 @@
 // só leitura; não lê cedo demais nem espera para sempre; e a espera não entra nos dados brutos.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ELM, TempoEsgotado } from '../src/elm.js';
+import { TempoEsgotado } from '../src/elm.js';
 import { exigirSomenteLeitura } from '../src/somente-leitura.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { esperarEsquentar, faltam, horaDeLer } from '../oficina/esquentar.js';
 import { lerMotor } from '../oficina/leitura-oficina.js';
+import { ELMOficina } from '../oficina/trava.js';
 
 // Uma medida a cada 5 s: [água, malha fechada?, motor ligado?]
 const medidas = (...lista) => lista.map(([agua, fechada = false, ligado = true], i) => ({ s: i * 5, agua, fechada, ligado }));
@@ -61,7 +62,7 @@ test('quanto falta: sai da subida medida, e só quando já dá para fazer a cont
 
 // Relógio de mentira: a pausa anda o tempo sem esperar.
 function esperar(carro, { aPartirDe, motivo, ...op } = {}) {
-  const elm = new ELM(new CarroOficina(carro, { atraso: 0 }));
+  const elm = new ELMOficina(new CarroOficina(carro, { atraso: 0 }));
   const enviados = [];
   const enviar = elm.enviar.bind(elm);
   elm.enviar = (cmd, o) => (enviados.push(cmd), enviar(cmd, o));
@@ -95,7 +96,7 @@ test('"Ler agora" e "Parar": a espera termina logo e diz o motivo', async () => 
   // no meio da pausa de verdade: não fica preso os 60 s
   const corte = new AbortController();
   setTimeout(() => corte.abort('parar'), 20);
-  const elm = new ELM(new CarroOficina(CARROS.frio, { atraso: 0 }));
+  const elm = new ELMOficina(new CarroOficina(CARROS.frio, { atraso: 0 }));
   assert.equal((await esperarEsquentar(elm, { intervalo: 60000, sinal: corte.signal })).motivo, 'parar');
 });
 
@@ -115,7 +116,7 @@ test('linha K e motor desligado também são entendidos', async () => {
 });
 
 test('o carro esqueceu a conversa (partida, ignição desligada): chama de novo e continua', async () => {
-  const elm = new ELM(new CarroOficina(CARROS.frio, { atraso: 0 }));
+  const elm = new ELMOficina(new CarroOficina(CARROS.frio, { atraso: 0 }));
   const enviar = elm.enviar.bind(elm);
   let perguntas = 0;
   let esqueceu = false;

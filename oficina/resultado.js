@@ -1,13 +1,14 @@
 // A tela do resultado, na ordem que a casa pediu (23/12/2026): a ficha do carro, o levantamento, os alertas, o diagnóstico que parte deles
 // e, só no fim, "O que está acontecendo com o carro?". Responder refaz o diagnóstico na hora, sem ler de novo.
-import { diagnosticar, entender, PERGUNTAS, tituloDaFalha } from './diagnostico.js';
+import { diagnosticar, entender, entenderModulo, PERGUNTAS, tituloDaFalha } from './diagnostico.js';
 import { veredito } from './exames.js';
 import { dataHora, emFrase, maiuscula, num, numero, plural, valor } from './formato.js';
 import { $, barras, botao, dobra, el, fontes, lista, par, parDoSensor, pergunta, preencher, regua, semPular, trecho } from './pecas.js';
 import { falhaDoCambio, sobreOCambio } from './saber/cambio.js';
 import { sobreAMarca } from './saber/marcas.js';
+import { ONDE_LEMOS, TIPO_DO_DEFEITO } from './saber/modulos.js';
 import {
-  COMBUSTIVEIS, QUEIXA_DE_CAMBIO, QUEIXAS, aquecimento, ausentes, avisoDoCambio, foraDoAlcance, medidas, nomeDoCarro, nomeNoCambio, notaDoMotorFrio, outroModulo, perguntaCombustivel,
+  COMBUSTIVEIS, QUEIXA_DE_CAMBIO, QUEIXAS, aquecimento, ausentes, avisoDoCambio, medidas, naoLidos, nomeDoCarro, nomeNoCambio, notaDoMotorFrio, outroModulo, perguntaCombustivel,
 } from './texto.js';
 
 let caso = null; // a leitura na tela
@@ -168,10 +169,12 @@ const ESTADO = {
 // O que a página sabe da falha, para abrir com um toque.
 function sobreAFalha(a) {
   const noCambio = a.sistema && falhaDoCambio(a.codigo, a.sistema);
-  const q = entender(a.codigo, noCambio?.familia);
-  const estado = (a.tipos ?? [a.situacao]).map((t) => ESTADO[t]).filter(Boolean);
+  const q = a.tipo === 'modulo' && !noCambio ? entenderModulo(a) : entender(a.codigo, noCambio?.familia);
+  const estado = [...(a.tipos ?? [a.situacao]).map((t) => ESTADO[t]), a.tipo === 'modulo' && a.acesa && 'O módulo pede a luz dele acesa no painel.'].filter(Boolean);
+  const defeitos = (a.defeitos ?? []).map((t) => TIPO_DO_DEFEITO[t]).filter(Boolean);
   return [
     estado.length > 0 && el('p', '', estado.join(' ')),
+    defeitos.length > 0 && el('p', '', el('b', '', 'O módulo diz: '), `${emFrase(defeitos)}.`),
     noCambio?.efeito && el('p', '', el('b', '', 'O que o câmbio faz: '), `${noCambio.efeito}.`),
     q ? el('p', '', el('b', '', `${q.nome}. `), q.oQueE) : el('p', 'apoio', 'A explicação desta falha ainda não está nesta página: AUSENTE.'),
     q?.analogia && el('p', 'analogia', q.analogia),
@@ -188,13 +191,17 @@ function sobreAFalha(a) {
 function cartaoDoAlerta(a) {
   if (!a.codigo) return el('li', 'bloco', el('p', 'alerta-nome', a.titulo), el('p', 'apoio', a.frase));
   const r = caso.leitura;
-  const doModulo = a.tipo === 'cambio';
-  const certo = doModulo ? a.situacao === 'presente agora' : a.tipos.some((t) => t !== 'pendente');
-  const modulo = !doModulo && outroModulo(r, a);
+  const doMotor = a.tipo === 'falha';
+  const agora = a.situacao === 'presente agora';
+  const certo = doMotor ? a.tipos.some((t) => t !== 'pendente') : agora || a.acesa;
+  const modulo = doMotor && outroModulo(r, a);
+  const quem = a.quem?.length > 2 ? `${a.quem.length} módulos` : emFrase(a.quem ?? []);
+  const etiqueta = { falha: () => emFrase(a.tipos), cambio: () => `câmbio: ${a.situacao ?? 'estado AUSENTE'}`, modulo: () => `${quem}: ${agora ? a.situacao : 'acendeu a luz'}` }[a.tipo]();
   const titulo = [
-    el('span', 'linha', el('b', 'codigo', a.codigo), el('span', `tipo tom-${certo ? 'defeito' : 'atencao'}`, doModulo ? `câmbio: ${a.situacao ?? 'estado AUSENTE'}` : emFrase(a.tipos))),
-    el('span', 'alerta-nome', a.sistema ? maiuscula(nomeNoCambio(a.codigo, a.sistema)) : tituloDaFalha(a.codigo)),
+    el('span', 'linha', el('b', 'codigo', a.codigo), el('span', `tipo tom-${certo ? 'defeito' : 'atencao'}`, etiqueta)),
+    el('span', 'alerta-nome', a.sistema ? maiuscula(nomeNoCambio(a.codigo, a.sistema)) : a.texto ? maiuscula(a.texto) : tituloDaFalha(a.codigo)),
     modulo && el('span', 'apoio', `Veio ${/^(7E9|18|18DAF118)$/.test(modulo) ? 'do módulo do câmbio' : `de outro módulo do carro (${modulo})`}, não do motor.`),
+    a.quem?.length > (doMotor ? 0 : 2) && el('span', 'apoio', `${doMotor ? 'Também acusa' : 'Acusa'}${a.quem.length > 1 ? 'm' : ''}: ${emFrase(a.quem)}.`),
   ];
   const noRetrato = r.retrato.codigo === a.codigo && r.retrato.valores.length > 0;
   const cartao = dobra(el('span', 'pilha', titulo), sobreAFalha(a), noRetrato && el('div', 'trecho', el('h4', '', 'O carro na hora em que ela apareceu'), el('dl', 'valores', r.retrato.valores.map(parDoSensor))));
@@ -330,9 +337,11 @@ function pintarResto() {
   const daCentral = [['malha', r.malha], ['combustível, segundo o carro', r.combustivel], ['norma do carro', r.norma], ['número da central', r.central], ['ligação', r.rede?.nome]].filter(([, v]) => v).map(([n, v]) => par(n, v));
   const variou = (r.variacao ?? []).map((v) => par(v.nome, `${num(v.min, v.casas)} a ${num(v.max, v.casas)}${v.un ? ` ${v.un}` : ''}`));
   const doCambio = r.cambio?.estado === 'lido' ? [...r.cambio.valores.map(parDoSensor), r.cambio.identificacao && par('módulo do câmbio', r.cambio.identificacao)] : [];
+  const outros = (r.outros?.modulos ?? []).map((m) => par(m.nome ?? 'módulo sem nome', [m.endereco, m.identificacao].filter(Boolean).join(' · ')));
   const numeros = (titulo, linhas) => linhas.length > 0 && el('div', 'trecho', titulo && el('h4', '', titulo), el('dl', 'valores em-lista', linhas));
   $('bloco-numeros').hidden = !agora.length;
-  preencher('numeros', numeros('', [...agora.map(parDoSensor), ...daCentral]), numeros('De quanto a quanto, em alguns segundos', variou), numeros('Câmbio', doCambio));
+  preencher('numeros', numeros('', [...agora.map(parDoSensor), ...daCentral]), numeros('De quanto a quanto, em alguns segundos', variou), numeros('Câmbio', doCambio),
+    numeros('Outros módulos: o endereço de cada um e o que ele diz ser', outros), outros.length > 0 && dobra('De onde vieram os endereços e os nomes', fontes(ONDE_LEMOS)));
 
   const testes = r.testes ?? [];
   const km = r.sensores.find((s) => s.pid === 0x31);
@@ -343,6 +352,7 @@ function pintarResto() {
     : 'Eles voltam a rodar com o uso depois que a memória de falhas é apagada.';
   $('testes').replaceChildren(...testes.map((t) => el('li', t.completo ? '' : 'falta', t.completo ? t.nome : `${t.nome}: ainda não rodou`)));
 
-  $('ausentes').replaceChildren(...[`${emFrase(foraDoAlcance(r))} (esta versão ainda não procura)`, ...ausentes(r)].map((t) => el('li', '', t)));
+  const faltou = [naoLidos(r), ...ausentes(r)].filter(Boolean);
+  preencher('nao-lido', faltou.length > 0 && [el('h2', '', 'Não foi lido'), el('ul', 'ausentes', faltou.map((t) => el('li', '', t)))]);
   preencher('apagou', r.falhas.length > 0 && pergunta('Precisou apagar a falha com outro aparelho?', ['Sim'], () => (caso.apagou ? 'Sim' : null), (v) => casos.mudar(caso.n, { apagou: Boolean(v) })));
 }

@@ -1,7 +1,6 @@
 // Leitor da oficina: o que sai do celular. Sem apelido, chassi ou placa, e com o AUSENTE à vista.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ELM } from '../src/elm.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { VERSAO, lerMotor } from '../oficina/leitura-oficina.js';
 import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
@@ -12,6 +11,7 @@ import { dataHora, emFrase, minuscula, valor } from '../oficina/formato.js';
 import {
   QUEIXAS, ausentes, avisoDoCambio, carroPelaCentral, linhasDoLog, medidas, navegador, nomeDoCarro, notaDoMotorFrio, perguntaCombustivel, textoDaFalha, textoDaLeitura, textoParaODono,
 } from '../oficina/texto.js';
+import { ELMOficina } from '../oficina/trava.js';
 
 const fuso = 'America/Sao_Paulo';
 const memoria = (inicio = {}) => {
@@ -23,7 +23,7 @@ const lidas = new Map();
 async function ler(nome, quando = '2027-01-04T12:30:00Z') {
   const chave = `${nome} ${quando}`;
   if (!lidas.has(chave)) {
-    const elm = new ELM(new CarroOficina(CARROS[nome], { atraso: 0 }));
+    const elm = new ELMOficina(new CarroOficina(CARROS[nome], { atraso: 0 }));
     lidas.set(chave, lerMotor(elm, { agora: () => new Date(quando) }).then((r) => ({ r, log: elm.log })));
   }
   return structuredClone(await lidas.get(chave));
@@ -39,7 +39,7 @@ test('o texto leva os fatos e as respostas da oficina, e não leva o apelido do 
   assert.match(t, /^\*Leitura 001\* · 04\/01\/2027 09:30\n\*Carro:\* Chevrolet, ano-modelo 2013\n\*Luz da injeção:\* acesa · motor ligado\n/);
   assert.match(t, /• P0303 \(confirmada\): Falha de combustão no cilindro 3\n• P0171 \(pendente\): Mistura pobre/);
   assert.match(t, /\*A oficina informou:\* queixa: falhando, sem força · combustível na hora da leitura: etanol\n/);
-  assert.match(t, /\*AUSENTE:\* falhas permanentes \(o carro disse que não oferece essa lista\)\n\*Não foi lido:\* câmbio, ABS, airbag, painel/);
+  assert.match(t, /\*AUSENTE:\* falhas permanentes \(o carro disse que não oferece essa lista\)\n\*Não foi lido:\* câmbio, ABS, airbag e painel \(procurei/);
   assert.match(t, /\n03: 7E8 04 43 01 03 03\n/); // dado bruto, para conferir a leitura depois
   assert.ok(!t.includes('SIMULADO'));
   assert.match(textoDaLeitura(r, caso, { fuso, simulado: true }), /^\*CARRO SIMULADO, dados inventados\*\n/);
@@ -71,10 +71,14 @@ test('queixa de câmbio: diz o que foi lido dele, o que ficou de fora e por onde
   const semMarca = await aviso('limpo'); // a central não disse a marca: pode ser um I-Motion
   assert.equal(semMarca.leitor, true);
   assert.equal(semMarca.titulo, 'O defeito do câmbio não aparece nesta leitura');
-  assert.match(semMarca.texto, /^Ela é só do motor\. Para Volkswagen I.Motion.*Só testar o adaptador/);
+  assert.match(semMarca.texto, /^Procurei o módulo dele, e ninguém respondeu\. Para Volkswagen I.Motion.*Só testar o adaptador/);
+  const antiga = avisoDoCambio({ queixas: ['Câmbio ou embreagem'], leitura: { ...(await ler('limpo')).r, outros: undefined } }); // guardada por uma versão que não procurava
+  assert.match(antiga.texto, /^Ela não chegou ao módulo dele\./);
+  const lido = await aviso('jeep'); // o módulo do câmbio respondeu na busca e deu a lista
+  assert.deepEqual([lido.titulo, lido.leitor], ['O câmbio já foi lido junto', false]);
   const outro = await aviso('falhando'); // Chevrolet
   assert.equal(outro.leitor, false);
-  assert.ok(/só do motor/.test(outro.texto) && !/I.Motion|Dualogic/.test(outro.texto));
+  assert.ok(/ninguém respondeu/.test(outro.texto) && !/I.Motion|Dualogic/.test(outro.texto));
   const fiat = await aviso('dualogic'); // o módulo dele respondeu ao padrão, só com o básico
   assert.equal(fiat.leitor, false);
   assert.match(fiat.texto, /^Os detalhes ficam no módulo dele\. Câmbio Dualogic ou GSR pede um scanner/);
@@ -204,7 +208,7 @@ test('o completo separa o que o carro disse da pista da página, e a pista vem c
   const vw = await texto('imotion');
   assert.match(vw, /^\*Carro:\* Volkswagen, ano-modelo 2015 · modelo provável: Voyage$/m);
   assert.match(vw, /\n\*Câmbio I.Motion:\* 3 falhas\n• P060A \(guardada\): .*\n• P0810 \(guardada\): /);
-  assert.match(vw, /^\*Não foi lido:\* ABS, airbag, painel$/m); // o câmbio saiu daqui
+  assert.match(vw, /^\*Não foi lido:\* ABS, airbag e painel \(procurei, e a lista de falhas não veio\)$/m); // o câmbio saiu daqui
 });
 
 test('as respostas de depois do diagnóstico saem no texto, com o nome da pergunta', async () => {

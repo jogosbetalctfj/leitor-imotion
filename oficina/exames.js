@@ -1,10 +1,12 @@
 // O levantamento: tudo o que a leitura mostra, área por área, com o valor e o que é normal.
 // Regra da casa (23/12/2026), para não procurar cabelo em ovo: primeiro o levantamento inteiro; o diagnóstico só começa se há um ALERTA.
-//   alerta      falha gravada (motor ou câmbio), luz da injeção acesa ou medida em vermelho ('defeito')
-//   observação  medida só um pouco fora ('atencao'): aparece, mas não abre diagnóstico sozinha
+//   alerta      falha gravada (motor ou câmbio), falha de outro módulo que está acontecendo ou acendeu a luz dele, luz da injeção acesa
+//               ou medida em vermelho ('defeito')
+//   observação  medida só um pouco fora, ou falha antiga de outro módulo ('atencao'): aparece, mas não abre diagnóstico sozinha
 // Os limites têm folga de propósito. São nossos, tirados do caderno de dicas; o manual do carro manda mais.
-import { comSinal, num, plural, valor, volts } from './formato.js';
+import { comSinal, emFrase, maiuscula, num, plural, valor, volts } from './formato.js';
 import { falhaDoCambio, MODELOS_DUALOGIC } from './saber/cambio.js';
+import { falhaDoModulo, nomeDoModulo } from './saber/modulos.js';
 import { ehDiesel } from './sensores.js';
 
 // Duas letras depois do P0 dizem de que sensor é o circuito: vários de uma vez apontam para a alimentação deles.
@@ -14,7 +16,28 @@ const CIRCUITO = [
 ];
 const unico = (l) => (new Set(l).size === 1 ? l[0] : null);
 
-// As falhas do câmbio. No Volkswagen vêm do módulo dele (sistema null: respondeu, mas não é I-Motion); no Fiat, só o que sair junto com as do motor.
+// ABS, airbag e painel guardam falha por anos: só é alerta a que está acontecendo agora ou a que acendeu a luz dele.
+const ehAlerta = (f) => f.situacao === 'presente agora' || f.acesa;
+
+// As falhas dos outros módulos, juntas por código: o mesmo código em três módulos é um problema só, com três testemunhas.
+function dosOutros(r) {
+  const porCodigo = new Map();
+  for (const m of r.outros?.modulos ?? []) {
+    for (const f of m.falhas ?? []) {
+      const x = porCodigo.get(f.codigo) ?? { codigo: f.codigo, ...falhaDoModulo(f.codigo, r.carro?.marca), modulos: [], defeitos: [], situacao: f.situacao, acesa: false, alerta: false };
+      porCodigo.set(f.codigo, x);
+      x.modulos.push(nomeDoModulo(m));
+      if (f.tipo && f.tipo !== '00' && !x.defeitos.includes(f.tipo)) x.defeitos.push(f.tipo);
+      if (f.situacao === 'presente agora') x.situacao = f.situacao;
+      x.acesa ||= f.acesa;
+      x.alerta ||= ehAlerta(f);
+    }
+  }
+  return [...porCodigo.values()];
+}
+
+// As falhas do câmbio. No Volkswagen vêm do módulo dele (sistema null: respondeu, mas não é I-Motion). No Fiat, do módulo, se ele respondeu
+// na busca, e do que sair junto com as do motor.
 function doCambio(r) {
   const marca = r.carro?.marca;
   const modelo = r.carro?.modelo;
@@ -26,8 +49,10 @@ function doCambio(r) {
     };
   }
   if (marca !== 'Fiat' || (modelo && !MODELOS_DUALOGIC.test(modelo))) return null;
-  const falhas = r.falhas.filter((f) => /^P0[789]|^P060C|^P17|^P27|^P29|^U17/.test(f.codigo) && falhaDoCambio(f.codigo, 'dualogic'));
-  return falhas.length ? { sistema: 'dualogic', falhas: falhas.map((f) => ({ codigo: f.codigo, situacao: f.tipos.join(', ') })), valores: {} } : null;
+  const doDualogic = (f) => /^P0[789]|^P060C|^P17|^P27|^P29|^U17/.test(f.codigo) && falhaDoCambio(f.codigo, 'dualogic');
+  const noModulo = (r.outros?.modulos.find((m) => m.nome === 'câmbio')?.falhas ?? []).filter((f) => ehAlerta(f) && doDualogic(f));
+  const noMotor = r.falhas.filter((f) => doDualogic(f) && !noModulo.some((x) => x.codigo === f.codigo)).map((f) => ({ codigo: f.codigo, situacao: f.tipos.join(', ') }));
+  return noModulo.length || noMotor.length ? { sistema: 'dualogic', falhas: [...noModulo, ...noMotor], valores: {} } : null;
 }
 
 // A leitura e as respostas da pessoa, já em termos de oficina. null = não dá para dizer.
@@ -84,10 +109,13 @@ export function situacao(r, caso = {}) {
     curtas: r.viagens?.partidas >= 50 && r.viagens.parte < 0.25,
     noRetrato: (pid) => r.retrato?.valores.find((s) => s.pid === pid)?.valor ?? null,
     cambio: doCambio(r),
+    outros: dosOutros(r),
+    respondeu: new Set((r.outros?.modulos ?? []).map(nomeDoModulo)),
+    calados: new Set(r.outros?.calados ?? []),
     gnv: caso.combustivel === 'GNV', noGas: caso.combustivel === 'GNV' ? caso.noGas ?? null : null,
     sintoma: (q) => queixas.includes(q),
     resp,
-    respondeu: (id, opcao) => [resp[id]].flat().includes(opcao),
+    disse: (id, opcao) => [resp[id]].flat().includes(opcao),
   };
 }
 
@@ -232,10 +260,32 @@ export const FONTES_DOS_EXAMES = ['ob-repouso', 'ob-carga', 'om-alternador', 'ob
 
 const PESO_DO_TOM = { defeito: 0, atencao: 1, neutro: 2, bom: 3 };
 
+// Uma linha para cada módulo que respondeu. Dos que a página não sabe qual é, os que estão no mesmo caso cabem numa linha só.
+function linhasDosModulos(s) {
+  const linha = (m) => {
+    const e = (tom, estado, valorDele, frase) => ({ id: `modulo-${m.endereco}`, modulo: true, endereco: m.nome ? null : m.endereco, nome: maiuscula(nomeDoModulo(m)), valor: valorDele, tom, estado, frase, normal: 'nenhuma falha' });
+    if (m.antigo) return e('neutro', 'sem a lista', 'respondeu', 'Fala um protocolo antigo, que este adaptador não acompanha.');
+    if (m.quantas) return e('atencao', 'sem a lista', plural(m.quantas, 'falha', 'falhas'), 'O módulo disse quantas falhas guarda, mas não quais. O scanner mostra.');
+    if (!m.falhas) return e('neutro', 'sem a lista', 'respondeu', 'O módulo respondeu, mas não deu a lista de falhas.');
+    const agora = m.falhas.filter(ehAlerta).map((f) => f.codigo);
+    if (agora.length) return e('defeito', 'alerta', plural(agora.length, 'falha agora', 'falhas agora'), `Está nos alertas, logo abaixo: ${emFrase(agora)}.`);
+    const antigas = m.falhas.map((f) => `${f.codigo}, ${falhaDoModulo(f.codigo, s.r.carro?.marca).texto}`);
+    if (antigas.length) return e('atencao', 'guardada', plural(antigas.length, 'falha antiga', 'falhas antigas'), `Não está acontecendo agora: ${antigas.join('; ')}.`);
+    return e('bom', 'em ordem', 'nenhuma falha', 'O módulo respondeu e não guarda falha.');
+  };
+  const linhas = (s.r.outros?.modulos ?? []).map(linha);
+  return linhas.filter((e, i) => {
+    const iguais = linhas.filter((x) => x.endereco && x.tom === e.tom && x.estado === e.estado);
+    if (!e.endereco || iguais.length < 2 || !['bom', 'neutro'].includes(e.tom)) return true;
+    if (iguais[0] !== e) return false;
+    Object.assign(e, { nome: 'Outros módulos', valor: `${iguais.length} ${e.tom === 'bom' ? 'sem falha' : 'responderam'}`, frase: `A página não sabe qual é cada um: ${emFrase(iguais.map((x) => x.endereco))}.` });
+    return true;
+  });
+}
+
 // A lista pronta para a tela: o que pede atenção vem primeiro.
 export function examinar(s) {
-  return Object.entries(EXAMES)
-    .map(([id, exame]) => ({ id, ...exame(s) }))
+  return [...Object.entries(EXAMES).map(([id, exame]) => ({ id, ...exame(s) })), ...linhasDosModulos(s)]
     .filter((e) => e.nome)
     .sort((a, b) => PESO_DO_TOM[a.tom] - PESO_DO_TOM[b.tom]);
 }
@@ -244,14 +294,21 @@ export function examinar(s) {
 const JA_DITO = { tensao: /^P056[0-3]/, agua: /^P01(1[5-9]|2[568])|^P0217/, ar: /^P011[0-4]/, mistura: /^P017[0-5]|^P2(17[7-9]|180|18[7-9]|19[0-4])/, cambio: /^P09(3|4)|^P2(712|901)/ };
 
 // O que o carro acusou. Cada item: { id, tipo, … }. id = o código da falha ou o nome do exame em vermelho.
+// tipo: 'falha' (lista do motor), 'cambio', 'modulo' (ABS, airbag, painel…), 'medida' ou 'luz'. quem: os módulos que acusam o mesmo código.
+// texto e assunto: o nome da falha na lista da marca, e de que ela trata (ver saber/modulos.js).
 // sistema: 'imotion', 'sq100' ou 'dualogic', quando a falha é do câmbio automatizado.
 export function acharAlertas(s, exames = examinar(s)) {
   const { sistema, falhas: noCambio = [] } = s.cambio ?? {};
   const doDualogic = (codigo) => (sistema === 'dualogic' && noCambio.some((f) => f.codigo === codigo) ? sistema : null);
   const lista = s.r.falhas.map((f) => ({ id: f.codigo, tipo: 'falha', codigo: f.codigo, modulo: f.modulo, tipos: f.tipos, sistema: doDualogic(f.codigo) }));
   if (sistema !== 'dualogic') lista.push(...noCambio.map((f) => ({ id: f.codigo, tipo: 'cambio', codigo: f.codigo, situacao: f.situacao, sistema })));
+  for (const f of s.outros) {
+    const ja = lista.find((a) => a.codigo === f.codigo);
+    if (ja) ja.quem = [...(ja.quem ?? []), ...f.modulos]; // o motor (ou o câmbio) já acusou: o módulo é mais uma testemunha
+    else if (f.alerta) lista.push({ id: f.codigo, tipo: 'modulo', codigo: f.codigo, texto: f.texto, assunto: f.assunto, quem: f.modulos, situacao: f.situacao, acesa: f.acesa, defeitos: f.defeitos, sistema: doDualogic(f.codigo) });
+  }
   const acusou = (id) => lista.some((a) => JA_DITO[id]?.test(a.codigo));
-  lista.push(...exames.filter((e) => e.tom === 'defeito' && !acusou(e.id)).map((e) => ({ id: e.id, tipo: 'medida', titulo: `${e.nome}: ${e.valor}`, frase: e.frase })));
+  lista.push(...exames.filter((e) => e.tom === 'defeito' && !e.modulo && !acusou(e.id)).map((e) => ({ id: e.id, tipo: 'medida', titulo: `${e.nome}: ${e.valor}`, frase: e.frase })));
   if (s.r.luz && !s.r.falhas.length) lista.push({ id: 'luz', tipo: 'luz', titulo: 'Luz da injeção acesa', frase: 'O carro acendeu a luz, mas não deu o código. Leia de novo.' });
   return lista.filter((a, i) => lista.findIndex((b) => b.id === a.id) === i);
 }
@@ -259,7 +316,7 @@ export function acharAlertas(s, exames = examinar(s)) {
 // Resumo em uma palavra, para a tela e para a lista de leituras. alertas: os que já foram achados, se já foram.
 export function veredito(r, caso = {}, alertas = acharAlertas(situacao(r, caso))) {
   if (!r.ok) return 'parou';
-  if (alertas.some((a) => a.tipo === 'cambio' || a.tipo === 'medida' || a.tipos?.some((t) => t !== 'pendente'))) return 'falha';
+  if (alertas.some((a) => ['cambio', 'modulo', 'medida'].includes(a.tipo) || a.tipos?.some((t) => t !== 'pendente'))) return 'falha';
   if (r.listas.confirmada !== 'lida') return 'incompleta'; // vem antes da luz acesa: sem a lista, o que fazer é ler de novo
   if (alertas.some((a) => a.tipo === 'luz')) return 'falha';
   return alertas.length ? 'pendente' : 'limpa';
