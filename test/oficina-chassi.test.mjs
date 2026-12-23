@@ -2,20 +2,23 @@
 // e a marca e o ano ou estão certos ou ficam AUSENTES.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ELM } from '../src/elm.js';
+import { ELM, TempoEsgotado } from '../src/elm.js';
 import { hex2 } from '../src/protocolo.js';
 import { Casos } from '../oficina/casos.js';
 import { DESCARTADO, FABRICANTES, marcaEAno } from '../oficina/chassi.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
-import { lerMotor, letrasDoModo9, numeroDaCentral, veredito } from '../oficina/leitura-oficina.js';
+import { veredito } from '../oficina/exames.js';
+import { lerMotor } from '../oficina/leitura-oficina.js';
+import { letrasDoModo9, numeroDaCentral } from '../oficina/sensores.js';
 import { textoDaFalha, textoDaLeitura } from '../oficina/texto.js';
 
-async function ler(carro, { quebraEm } = {}) {
+async function ler(carro, { quebraEm, antesDePedir } = {}) {
   const elm = new ELM(new CarroOficina(carro, { atraso: 0 }));
   await elm.t.abrir();
   const escrever = elm.t.escrever.bind(elm.t);
   elm.t.escrever = async (x) => {
     if (quebraEm && x.startsWith(quebraEm)) throw new Error('The device has been lost.');
+    antesDePedir?.(x.trim(), elm);
     return escrever(x);
   };
   return { r: await lerMotor(elm), elm };
@@ -35,7 +38,8 @@ function rastros(chassi, texto) {
 test('o chassi não fica em lugar nenhum: nem no resultado, nem guardado, nem nos textos que saem', async () => {
   const doCarro = (c) => c.modulos[0].chassi;
   const situacoes = [
-    ...['falhando', 'antigo', 'cambio', 'muitas', 'cortado'].map((nome) => [nome, CARROS[nome]]), // CAN, linha K, dois módulos, marca desconhecida e cortado
+    // CAN, linha K, dois módulos, marca desconhecida, cortado, câmbio na linha K, dois módulos com Dualogic, diesel e híbrido
+    ...['falhando', 'antigo', 'cambio', 'muitas', 'cortado', 'imotion', 'dualogic', 'diesel', 'hibrido'].map((nome) => [nome, CARROS[nome]]),
     ['linha K rápida', { ...CARROS.antigo, proto: '5' }],
   ];
   for (const [nome, carro] of situacoes) {
@@ -54,33 +58,65 @@ test('o chassi não fica em lugar nenhum: nem no resultado, nem guardado, nem no
   assert.ok(rastros('9BGTESTEXDX123456', '7E8 21 54 45 53 54 45 58 44').length > 0);
 });
 
-test('o chassi é o último pedido, uma vez só: resposta atrasada não tem onde aparecer', async () => {
-  for (const nome of ['falhando', 'antigo', 'cambio', 'limpo']) {
-    const cmds = enviados((await ler(CARROS[nome])).elm);
-    assert.deepEqual(cmds.slice(-2), ['0904', '0902'], nome);
+test('o chassi é pedido uma vez só, na ficha de fábrica, e some do registro antes do pedido seguinte', async () => {
+  for (const nome of ['falhando', 'antigo', 'cambio', 'imotion', 'diesel']) {
+    const chassi = CARROS[nome].modulos[0].chassi;
+    let perguntou = false;
+    const { elm } = await ler(CARROS[nome], {
+      antesDePedir: (cmd, { log }) => {
+        if (perguntou) assert.deepEqual(rastros(chassi, JSON.stringify(log)), [], `${nome}: antes de ${cmd}`);
+        perguntou ||= cmd === '0902';
+      },
+    });
+    const cmds = enviados(elm);
     assert.equal(cmds.filter((c) => c === '0902').length, 1, nome);
+    assert.ok(cmds.indexOf('0902') < cmds.indexOf('03'), `${nome}: a ficha vem antes das falhas`);
   }
 });
 
-test('marca, ano e número da central, no CAN e na linha K', async () => {
+test('resposta do chassi que chega atrasada também é descartada', async () => {
+  const chassi = CARROS.falhando.modulos[0].chassi;
+  const elm = new ELM(new CarroOficina(CARROS.falhando, { atraso: 0 }));
+  const enviar = elm.enviar.bind(elm);
+  // o adaptador demora: o pedido esgota o tempo, e o chassi chega grudado na resposta do comando seguinte
+  let guardada = null;
+  elm.enviar = async (cmd, op) => {
+    if (cmd === '0902') {
+      guardada = await enviar(cmd, op);
+      elm.log.splice(-1, 1, { t: Date.now(), dir: '!', texto: 'tempo esgotado' });
+      throw new TempoEsgotado(cmd, 1);
+    }
+    const resp = await enviar(cmd, op);
+    if (!guardada) return resp;
+    elm.log.at(-1).texto = `${guardada}\n${resp}`;
+    guardada = null;
+    return resp;
+  };
+  const r = await lerMotor(elm);
+  assert.deepEqual([r.ok, r.carro, r.falhas.length], [true, null, 2]);
+  assert.deepEqual(rastros(chassi, JSON.stringify([r, elm.log])), []);
+});
+
+test('marca, ano, modelo provável e número da central, no CAN e na linha K', async () => {
   const quem = async (nome) => {
     const { r } = await ler(CARROS[nome]);
     return [r.carro, r.central];
   };
-  assert.deepEqual(await quem('falhando'), [{ marca: 'Chevrolet', ano: 2013 }, 'SIMULADA-01 0303']);
-  assert.deepEqual(await quem('antigo'), [{ marca: 'Fiat', ano: 2008 }, 'SIMULADA-02']);
-  assert.deepEqual(await quem('muitas'), [{ marca: null, ano: 2017 }, null]); // fabricante fora da lista: sem palpite
+  assert.deepEqual(await quem('falhando'), [{ marca: 'Chevrolet', ano: 2013, modelo: null }, 'SIMULADA-01 0303']);
+  assert.deepEqual(await quem('antigo'), [{ marca: 'Fiat', ano: 2008, modelo: null }, 'SIMULADA-02']);
+  assert.deepEqual(await quem('muitas'), [{ marca: null, ano: 2017, modelo: null }, null]); // fabricante fora da lista: sem palpite
+  assert.deepEqual(await quem('imotion'), [{ marca: 'Volkswagen', ano: 2015, modelo: 'Voyage' }, 'SIMULADA-06 0112']);
 });
 
-test('calou, veio cortado ou a ligação caiu no fim: fica AUSENTE, e o resto da leitura continua valendo', async () => {
+test('calou ou veio cortado: a ficha fica AUSENTE, e a leitura continua', async () => {
   const calado = await ler(CARROS.limpo);
   assert.deepEqual([calado.r.ok, calado.r.carro, calado.r.central, resposta(calado.elm, '0902')], [true, null, null, 'NO DATA']);
   const cortado = (await ler({ ...CARROS.falhando, corta: ['0902', '0904'] })).r;
   assert.deepEqual([cortado.ok, cortado.carro, cortado.central, veredito(cortado)], [true, null, null, 'falha']);
-  const caiu = (await ler(CARROS.falhando, { quebraEm: '0904' })).r;
-  assert.deepEqual([caiu.ok, caiu.carro, caiu.central, caiu.falhas.length, caiu.sensores.length > 5], [true, null, null, 2, true]);
-  const caiuNoUltimo = (await ler(CARROS.falhando, { quebraEm: '0902' })).r;
-  assert.deepEqual([caiuNoUltimo.ok, caiuNoUltimo.carro, caiuNoUltimo.central], [true, null, 'SIMULADA-01 0303']);
+});
+
+test('a ligação caiu na ficha: o erro sobe para a tela, porque ainda não há leitura', async () => {
+  for (const cmd of ['0904', '0902']) await assert.rejects(ler(CARROS.falhando, { quebraEm: cmd }), /device has been lost/, cmd);
 });
 
 test('linha K: faltou um pedaço, o número não vale', () => {

@@ -1,7 +1,8 @@
 // Espera o motor esquentar e diz a hora de ler: com ele frio, o ajuste de combustível ainda não serve para julgar a mistura.
 // A cada 5 s pergunta a rotação, a temperatura da água e a malha. Só leitura.
 import { ligarCarro } from '../src/leitura.js';
-import { acordarAdaptador, lerSensor, pedirComVigia } from './leitura-oficina.js';
+import { acordarAdaptador, pedirComVigia } from './leitura-oficina.js';
+import { lerSensor } from './sensores.js';
 
 export const QUENTE = 80; // °C: com folga sobre os 71 da norma (ver notaDoMotorFrio)
 const SEGUIDAS = 3; // medidas no ponto antes de ler: uma só pode ser engano
