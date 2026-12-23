@@ -2,7 +2,7 @@
 // só leitura; "não veio" nunca vira "não tem falha"; carro antigo de linha K também é lido. O chassi está em oficina-chassi.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ELM, TempoEsgotado } from '../src/elm.js';
+import { TempoEsgotado } from '../src/elm.js';
 import { exigirSomenteLeitura } from '../src/somente-leitura.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { podeTerIMotion } from '../oficina/cambio-vw.js';
@@ -11,42 +11,51 @@ import { veredito } from '../oficina/exames.js';
 import { PASSOS, lerMotor, relerCambio } from '../oficina/leitura-oficina.js';
 import { lerEscapamento, lerQueima, lerSensor, lerSonda, lerTestes, lerViagens, nomeDaSonda } from '../oficina/sensores.js';
 import { ausentes, foraDoAlcance, outroModulo } from '../oficina/texto.js';
+import { dosModulos, ELMOficina } from '../oficina/trava.js';
 
-async function ler(carro) {
-  const elm = new ELM(new CarroOficina(carro, { atraso: 0 }));
+const lidos = new Map(); // cada carro da lista é lido uma vez só: a busca dos outros módulos são centenas de comandos
+function ler(carro) {
+  if (!Object.values(CARROS).includes(carro)) return lerDeNovo(carro);
+  return lidos.get(carro) ?? lidos.set(carro, lerDeNovo(carro)).get(carro);
+}
+async function lerDeNovo(carro) {
+  const elm = new ELMOficina(new CarroOficina(carro, { atraso: 0 }));
   await elm.t.abrir();
   const passos = [];
   return { r: await lerMotor(elm, { aoPasso: (p) => passos.push(p) }), elm, passos };
 }
-const enviados = (elm) => elm.log.filter((e) => e.dir === '>').map((e) => e.texto);
+const enviados = (elm) => elm.t.escritas.map((x) => x.replace(/\s/g, '')); // o que saiu do celular de verdade: o registro resume a busca dos outros módulos
 const resumo = (r) => r.falhas.map((f) => `${f.codigo} ${f.tipos.join('+')}`);
 // Um carro CAN de um módulo só, mudando o que interessa ao teste.
 const carro = (motor) => ({ proto: '6', tensao: 12.5, modulos: [{ ...CARROS.limpo.modulos[0], ...motor }] });
 
 const ESPERADO = {
   falhando: 'falha', limpo: 'limpa', apagado: 'falha', antigo: 'falha', cambio: 'falha', muitas: 'falha', cortado: 'incompleta', imotion: 'falha', dualogic: 'falha', diesel: 'falha', hibrido: 'limpa', fervendo: 'falha',
+  jeep: 'falha', mqb: 'falha', hyundai: 'falha', semAbs: 'falha', linhaK: 'falha',
 };
 
 test('nunca apaga, nunca ajusta, e todo pedido passa pela trava', async () => {
-  // Leituras do OBD, a ficha, os testes por cilindro e, no Volkswagen que pode ter I-Motion, só leitura do câmbio (identificação, falhas e blocos).
+  // Leituras do OBD, a ficha e os testes por cilindro. Nos outros módulos: está aí? quem é? que falhas guarda? O chassi (22F190) não se pede a nenhum.
   const DO_MOTOR = /^(AT|01|02|03$|06A[0-9A-F]$|07$|0A$|090[248B]$)/;
-  const DO_CAMBIO = /^(1A9B|1089|1800FF00|18020000|1802FF00|18000000|170000|17FF00|13|21[0-9A-F]{2}|22F1[0-9A-F]{2}|1902[0-9A-F]{2}|3E|3E00|3E80)$/;
-  for (const nome of Object.keys(ESPERADO)) {
+  const DOS_MODULOS = /^(3E|3E00|22F197|22F187|19020D|19010D|1800FF00|1802FF00|13)$/;
+  const DO_CAMBIO = /^(1A9B|1089|18020000|18000000|170000|17FF00|21[0-9A-F]{2}|22F1[0-9A-F]{2}|1902[0-9A-F]{2}|3E80)$/; // só nos Volkswagen
+  await Promise.all(Object.keys(ESPERADO).map(async (nome) => {
     const { elm, r } = await ler(CARROS[nome]);
-    for (const cmd of enviados(elm)) {
-      const ctx = DO_MOTOR.test(cmd) ? 'obd' : /^(22|19)/.test(cmd) ? 'uds' : 'kwp';
-      if (ctx !== 'obd') {
+    for (const cmd of new Set(enviados(elm))) {
+      if (dosModulos(cmd)) continue; // os quatro comandos do adaptador que só esta página usa: ver oficina-modulos.test.mjs
+      const ctx = DO_MOTOR.test(cmd) ? 'obd' : /^(22|19)/.test(cmd) || cmd === '3E00' ? 'uds' : 'kwp';
+      if (ctx !== 'obd' && !DOS_MODULOS.test(cmd)) {
         assert.match(cmd, DO_CAMBIO, `${nome}: ${cmd}`);
         assert.equal(r.carro.marca, 'Volkswagen', `${nome}: ${cmd}`);
       }
       assert.doesNotThrow(() => exigirSomenteLeitura(cmd, ctx), `${nome}: ${cmd}`);
     }
     assert.ok(!elm.log.some((e) => e.dir === 'x'), `${nome}: nada foi barrado`);
-  }
+  }));
 });
 
 test('cada carro simulado dá o resultado esperado', async () => {
-  for (const [nome, v] of Object.entries(ESPERADO)) assert.equal(veredito((await ler(CARROS[nome])).r), v, nome);
+  await Promise.all(Object.entries(ESPERADO).map(async ([nome, v]) => assert.equal(veredito((await ler(CARROS[nome])).r), v, nome)));
 });
 
 test('tomada de 24 V: para antes de perguntar qualquer coisa ao veículo', async () => {
@@ -59,14 +68,18 @@ test('tomada de 24 V: para antes de perguntar qualquer coisa ao veículo', async
 });
 
 test('a ficha vem primeiro, e é ela que escolhe as leituras seguintes', async () => {
-  const passos = async (nome) => (await ler(CARROS[nome])).passos.map((p) => p.id);
+  const passos = async (nome) => [...new Set((await ler(CARROS[nome])).passos.map((p) => p.id))];
   const sempre = ['adaptador', 'carro', 'ficha', 'falhas', 'retrato', 'sensores'];
-  assert.deepEqual(await passos('antigo'), sempre); // linha K, Fiat: sem testes por cilindro e sem câmbio
-  assert.deepEqual(await passos('falhando'), [...sempre, 'testes']); // rede CAN
-  assert.deepEqual(await passos('imotion'), [...sempre, 'cambio']); // Voyage na linha K
+  assert.deepEqual(await passos('antigo'), sempre); // linha K, Fiat: sem testes por cilindro, sem câmbio e sem caminho até os outros módulos
+  assert.deepEqual(await passos('falhando'), [...sempre, 'testes', 'outros']); // rede CAN
+  assert.deepEqual(await passos('imotion'), [...sempre, 'cambio', 'outros']); // Voyage na linha K
   const { passos: cheio } = await ler(CARROS.cambio);
-  assert.deepEqual(cheio.map((p) => `${p.i + 1} de ${p.de}`).slice(-2), ['7 de 8', '8 de 8']);
+  assert.deepEqual([...new Set(cheio.map((p) => `${p.i + 1} de ${p.de}`))].slice(-3), ['7 de 9', '8 de 9', '9 de 9']);
   for (const p of cheio) assert.equal(p.texto, PASSOS[p.id]);
+  // enquanto procura, a tela vai sabendo quem já respondeu
+  const { passos: jeep } = await ler(CARROS.jeep);
+  assert.deepEqual(jeep.filter((p) => p.id === 'outros').map((p) => p.achados.length), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(jeep.at(-1).achados.slice(0, 3), ['ABS', 'airbag', 'painel']);
 });
 
 test('câmbio I-Motion: lê junto com o motor, sem perguntar nada', async () => {
@@ -99,7 +112,7 @@ test('outro câmbio que responde não vira I-Motion, e "ainda não testei" não 
 });
 
 test('a ligação caiu na parte do câmbio: a leitura do motor continua valendo', async () => {
-  const elm = new ELM(new CarroOficina(CARROS.imotion, { atraso: 0 }));
+  const elm = new ELMOficina(new CarroOficina(CARROS.imotion, { atraso: 0 }));
   await elm.t.abrir();
   const escrever = elm.t.escrever.bind(elm.t);
   elm.t.escrever = async (x) => {
@@ -114,7 +127,7 @@ test('a ligação caiu na parte do câmbio: a leitura do motor continua valendo'
 test('câmbio de novo: só ele, sem repetir o motor, e o que der errado vira estado, nunca erro na tela', async () => {
   const { r } = await ler(CARROS.imotion);
   const abrir = async (carro, opcoes) => {
-    const elm = new ELM(new CarroOficina(carro, { atraso: 0, ...opcoes }));
+    const elm = new ELMOficina(new CarroOficina(carro, { atraso: 0, ...opcoes }));
     await elm.t.abrir();
     const passos = [];
     return { cambio: await relerCambio(elm, r, { aoPasso: (p) => passos.push(p.id) }), passos, elm };
@@ -126,7 +139,7 @@ test('câmbio de novo: só ele, sem repetir o motor, e o que der errado vira est
   assert.equal((await abrir({ ...CARROS.imotion, cambioK: null })).cambio.estado, 'não respondeu');
   assert.equal((await abrir({ ...CARROS.imotion, caiDepoisDe: 12 })).cambio.estado, 'caiu');
   const mudo = await (async () => {
-    const e = new ELM(new CarroOficina(CARROS.adaptador, { atraso: 0 }));
+    const e = new ELMOficina(new CarroOficina(CARROS.adaptador, { atraso: 0 }));
     await e.t.abrir();
     e.enviar = async () => { throw new TempoEsgotado('mudo'); };
     return relerCambio(e, r);
@@ -229,7 +242,7 @@ function comPerdas(elm, perde) {
   return { log: elm.log, enviar: async (cmd, op) => { if (perde(cmd)) throw new TempoEsgotado(cmd, 1); return elm.enviar(cmd, op); } };
 }
 test('um silêncio isolado vira AUSENTE; dois seguidos derrubam a leitura', async () => {
-  const novo = () => new ELM(new CarroOficina(CARROS.falhando, { atraso: 0 }));
+  const novo = () => new ELMOficina(new CarroOficina(CARROS.falhando, { atraso: 0 }));
   const cheia = await lerMotor(novo());
   const r = await lerMotor(comPerdas(novo(), (cmd) => cmd === '0111'));
   assert.equal(r.ok, true);
@@ -240,7 +253,7 @@ test('um silêncio isolado vira AUSENTE; dois seguidos derrubam a leitura', asyn
 });
 
 test('ligação perdida no meio: o erro sobe para a tela, sem resultado pela metade', async () => {
-  const elm = new ELM(new CarroOficina(CARROS.caiu, { atraso: 0 }));
+  const elm = new ELMOficina(new CarroOficina(CARROS.caiu, { atraso: 0 }));
   await assert.rejects(lerMotor(elm), /device has been lost/);
 });
 

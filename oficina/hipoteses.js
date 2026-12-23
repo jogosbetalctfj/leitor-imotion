@@ -16,7 +16,8 @@
 // O resultado sai sempre como conclusão da página, com o teste que confirma antes de comprar peça.
 // titulo, porque, teste, cadeia e pare podem depender da leitura. pare: não rodar com o carro. antes: resolve-se primeiro, porque confunde o resto.
 // Cada regra de código foi conferida título por título contra a lista da norma (SAE J2012): ver test/oficina-saber.test.mjs.
-import { comSinal, emFrase, minuscula, num, volts } from './formato.js';
+import { comSinal, emFrase, maiuscula, minuscula, num, volts } from './formato.js';
+import { fraseDasTestemunhas, HIPOTESES_DOS_MODULOS, porFaltaDeTensao, sumidos, testemunhas, voltaram } from './hipoteses-modulos.js';
 import { FAMILIAS, falhaDoCambio } from './saber/cambio.js';
 
 const POBRE = /^P0(171|174)|^P2(177|179|187|189|191|193)|^P209[68]/;
@@ -71,7 +72,10 @@ export const HIPOTESES = [
       if (exame(s, 'tensao') === 'descarregada') p.alerta('tensao', 6, `Só ${volts(s.volts)} com a chave ligada. O esperado é 12 V ou mais.`);
       else if (exame(s, 'tensao') === 'baixa') p.a(3, `${volts(s.volts)} com a chave ligada: abaixo do esperado.`);
       p.codigo(/^P056[0-2]/, s.ligado === false ? 3 : 2, 'tensão baixa ou instável');
-      if (['descarregada', 'baixa'].includes(exame(s, 'tensao'))) p.efeito(/^U/, 'com pouca tensão, os módulos desligam no meio da conversa e reclamam uns dos outros');
+      if (['descarregada', 'baixa'].includes(exame(s, 'tensao'))) {
+        p.efeito(/^U/, 'com pouca tensão, os módulos desligam no meio da conversa e reclamam uns dos outros');
+        p.efeito(porFaltaDeTensao(s), 'com pouca tensão, o módulo acusa vários sensores bons de uma vez');
+      }
       p.queixa('Não pega', 2, 'Ele não pega.');
       if (s.resp.parado === 'Sim') p.a(2, 'Ficou vários dias parado.');
       if (exame(s, 'tensao') === 'carregando') p.contra(4, `Com o motor ligado há ${volts(s.volts)}: o alternador está carregando.`);
@@ -87,6 +91,7 @@ export const HIPOTESES = [
     julgar(s, p) {
       if (exame(s, 'tensao') === 'carga alta') p.alerta('tensao', 6, `${volts(s.volts)}. Acima de 15 V a carga está alta demais.`);
       if (exame(s, 'tensao') === 'sem carga') p.alerta('tensao', 6, `Só ${volts(s.volts)} com o motor ligado. O normal é de 13,8 a 14,5 V.`);
+      if (exame(s, 'tensao') === 'sem carga') p.efeito(porFaltaDeTensao(s), 'com pouca tensão, o módulo acusa vários sensores bons de uma vez');
       if (exame(s, 'tensao') === 'carga baixa') p.a(2, `${volts(s.volts)} com o motor ligado: baixo.`);
       p.codigo(/^P056[0-3]|^P062[0-356]|^P250[0-4]/, 3, 'problema na carga da bateria');
       if (exame(s, 'tensao') === 'carregando') p.contra(4, `Na leitura ele carregava bem: ${volts(s.volts)}.`);
@@ -179,7 +184,7 @@ export const HIPOTESES = [
       p.efeito(POBRE, 'o que não queima sai com oxigênio, e a sonda lê como mistura pobre', fora(s) > 0 ? 'mistura' : null);
       p.efeito(CATALISADOR, 'o combustível cru esquenta e estraga o catalisador');
       p.queixa('Falhando', 1, 'Ele falha.');
-      if (s.respondeu('quando', 'Acelerando')) p.a(1, 'Falha mais acelerando, quando a faísca é mais exigida.');
+      if (s.disse('quando', 'Acelerando')) p.a(1, 'Falha mais acelerando, quando a faísca é mais exigida.');
       if (s.resp.velas === 'Não') p.a(1, 'As velas não foram trocadas há pouco.');
       if (s.bico === c) p.contra(4, 'O bico desse cilindro acusou o circuito: comece por ele.');
       p.falta('Vela e bobina boas? Sobram o bico e a compressão desse cilindro.');
@@ -214,7 +219,7 @@ export const HIPOTESES = [
       if (temPobre(s) || temRica(s)) p.contra(1, 'A mistura também está fora: pode ser ela a causa.');
       if (s.resp.velas === 'Não') p.a(2, 'As velas não foram trocadas há pouco.');
       if (s.resp.velas === 'Sim') p.contra(3, 'As velas são novas.');
-      if (s.respondeu('quando', 'Acelerando')) p.a(1, 'Falha mais acelerando.');
+      if (s.disse('quando', 'Acelerando')) p.a(1, 'Falha mais acelerando.');
       p.efeito(CATALISADOR, 'o combustível cru esquenta e estraga o catalisador');
       p.falta('Tirar as velas e olhar a folga e a cor de cada uma.');
     },
@@ -282,7 +287,7 @@ export const HIPOTESES = [
         if (s.tem(/^P2(177|179|191|193)/)) p.a(1, 'A mistura fica pobre fora da marcha lenta, quando o motor pede mais.');
       }
       p.sintoma('Sem força', 1, 'Ele está sem força.');
-      if (s.respondeu('quando', 'Acelerando')) p.a(1, 'Piora acelerando.');
+      if (s.disse('quando', 'Acelerando')) p.a(1, 'Piora acelerando.');
       if (!s.cilindro) p.efeito(QUEIMA, 'com pouco combustível, vários cilindros falham');
       p.falta('A pressão da linha na marcha lenta e com carga, comparada com a do fabricante.');
     },
@@ -537,16 +542,22 @@ export const HIPOTESES = [
     teste: 'Meça positivo, pós-chave e terra no conector da central. Só com tudo certo se suspeita dela.',
   },
   {
-    id: 'rede', sistema: 'rede', titulo: 'Um módulo saiu da conversa: tensão, fio ou o próprio módulo',
+    id: 'rede', sistema: 'rede', titulo: (s) => `${maiuscula(emFrase(sumidos(s)) || 'um módulo')} fora da conversa: tensão, fio ou o próprio módulo`,
     julgar(s, p) {
       p.codigo(/^U0[0-2]|^P0600/, 4, 'um módulo reclama que outro sumiu da conversa');
       p.codigo(/^U04/, 3, 'um módulo recebeu do outro um dado que não serve. O defeito costuma estar em quem mandou');
       p.codigo(/^U[1-3]/, 2, 'falha de conversa entre módulos, com número próprio da marca');
+      if (testemunhas(s).length > 1) p.a(1, fraseDasTestemunhas(testemunhas(s)));
+      if (sumidos(s).length) p.a(2, `Procurado nesta leitura, não respondeu: ${emFrase(sumidos(s))}. É o suspeito.`);
+      else if (voltaram(s).length) p.contra(1, `Respondeu agora: ${emFrase(voltaram(s))}. A falta vai e volta, ou foi queda de tensão.`);
+      else p.falta('Quais módulos respondem no scanner. O que falta é o suspeito.');
       if (['descarregada', 'baixa'].includes(exame(s, 'tensao'))) p.contra(2, 'A bateria está baixa: carregue e leia de novo antes de procurar fio.');
-      p.falta('Quais módulos respondem no scanner. O que falta é o suspeito.');
     },
     porque: 'Bateria que caiu, conector com água, acessório ligado no fio da rede ou o módulo que parou.',
-    teste: 'Bateria boa, leia de novo. Se fica, liste os módulos que respondem e procure o que sumiu.',
+    teste: (s) => (sumidos(s).length
+      ? 'Bateria boa, e leia de novo. Continua calado? Veja os fusíveis, o terra e o conector desse módulo antes de condenar ele.'
+      : 'Bateria boa, leia de novo. Se fica, liste os módulos que respondem e procure o que sumiu.'),
+    cadeia: (s) => (sumidos(s).length ? ['O módulo fica sem tensão, ou o fio dele abre', 'Ele some da rede', 'Os outros ficam sem a informação dele', 'Cada um grava uma falha, e as luzes acendem'] : []),
   },
   {
     id: 'programa', sistema: 'rede', titulo: 'Módulo trocado, ou programa que não combina',
@@ -642,7 +653,7 @@ export const HIPOTESES = [
       if (!s.diesel) return;
       p.codigo(/^P038[0-4]|^P06(7\d|8[0-4])/, 5, 'defeito nas velas aquecedoras');
       p.sintoma('Não pega', 1, 'Ele não pega.');
-      if (s.respondeu('quando', 'Frio')) p.a(1, 'Piora com o motor frio.');
+      if (s.disse('quando', 'Frio')) p.a(1, 'Piora com o motor frio.');
     },
     porque: 'Vela aquecedora tem vida útil, e uma queimada já dificulta a partida fria.',
     teste: 'Meça a resistência de cada uma com o conector solto. A aberta está queimada.',
@@ -686,6 +697,7 @@ export const HIPOTESES = [
     teste: 'Alta tensão é serviço de quem tem curso. Você pode conferir a bateria de 12 V, o filtro de ar da bateria e a garantia.',
     cadeia: () => ['O filtro da bateria entope', 'Ela esquenta', 'As células envelhecem antes da hora', 'O carro limita a força e acende o aviso'],
   },
+  ...HIPOTESES_DOS_MODULOS,
 ];
 
 // ---------- câmbio automatizado: uma causa para cada família de falhas dele (ver saber/cambio.js) ----------

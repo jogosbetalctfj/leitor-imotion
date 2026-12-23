@@ -5,8 +5,9 @@ import { SISTEMAS, sistemaDoCodigo } from './saber/causas.js';
 import { FAMILIAS } from './saber/cambio.js';
 import { acharAlertas, examinar, situacao } from './exames.js';
 import { nomeDaFalha } from './falhas.js';
-import { emFrase, maiuscula } from './formato.js';
+import { emFrase, maiuscula, minuscula } from './formato.js';
 import { HIPOTESES, hipotesesDoCambio, MISTURA } from './hipoteses.js';
+import { noModulo } from './saber/modulos.js';
 
 const CAMBIO = /^(7E9|18|18DAF118)$/; // o módulo do câmbio, quando responde ao OBD padrão
 const FORCAS = [[6, 'forte'], [3, 'média'], [-Infinity, 'fraca']];
@@ -83,12 +84,24 @@ const DO_FABRICANTE = /^P1|^P3[0-3]|^[BCU][1-3]/;
 // Falha que nenhuma causa explica: a página aponta ao menos o sistema dela, sem chamar isso de causa.
 function doSistema(alertas) {
   const grupos = new Map();
-  const doProprio = alertas.some((a) => a.tipo === 'cambio'); // veio do módulo do câmbio, não pelo motor
-  for (const { codigo: c, modulo } of alertas) {
-    const id = CAMBIO.test(modulo) ? 'cambio' : sistemaDoCodigo(c) ?? (/^P(0[789]|27|28)/.test(c) ? 'cambio' : DO_FABRICANTE.test(c) ? 'marca' : c);
+  const noProprio = (a) => a.tipo === 'cambio' || (a.tipo === 'modulo' && a.quem.includes('câmbio')); // veio do módulo do câmbio, não pelo motor
+  const doProprio = alertas.some(noProprio);
+  for (const a of alertas) {
+    const c = a.codigo;
+    const deOutro = a.tipo === 'modulo' && !/^[PU]/.test(c); // C, B e os números da Volkswagen só dizem algo junto com o nome do módulo
+    const id = CAMBIO.test(a.modulo) || noProprio(a) ? 'cambio' : deOutro ? a.quem[0] : sistemaDoCodigo(c) ?? (/^P(0[789]|27|28)/.test(c) ? 'cambio' : DO_FABRICANTE.test(c) ? 'marca' : c);
     grupos.set(id, [...(grupos.get(id) ?? []), c]);
   }
   return [...grupos].map(([id, cs]) => {
+    const doModulo = alertas.filter((a) => cs.includes(a.codigo) && a.quem?.[0] === id);
+    if (doModulo.length) {
+      return {
+        id: `modulo-${id}`, sistema: null, soSistema: true, titulo: `Falha ${noModulo(id)}`,
+        julgar: (s, p) => doModulo.forEach((a) => p.codigo(new RegExp(`^${a.codigo}$`), 1, minuscula(a.texto))),
+        porque: 'A causa mais comum dela ainda não está nesta página: AUSENTE.',
+        teste: 'Bateria boa primeiro: tensão baixa grava falha em qualquer módulo. Se ela volta, veja o conector e o fio da peça que o código cita, ou pesquise o código junto com a marca e o nome do módulo.',
+      };
+    }
     const q = SISTEMAS[id];
     const julgar = (s, p) => p.codigo(new RegExp(`^(${cs.join('|')})$`), 1, q ? `${cs.length > 1 ? 'são' : 'é'} do sistema "${q.nome}"` : id === 'cambio' ? `${cs.length > 1 ? 'vieram' : 'veio'} do câmbio` : id === 'marca' ? 'sem descrição pública confirmada' : 'ainda sem explicação nesta página');
     if (q) return { id: `sistema-${id}`, sistema: id, soSistema: true, julgar, titulo: q.nome, porque: q.causas.slice(0, 2).map(simples).join(' '), teste: simples(q.confirma[0]) };
@@ -191,5 +204,15 @@ export function diagnosticar(r, caso = {}) {
 export function entender(codigo, familia = null) {
   if (familia) return { ...FAMILIAS[familia], analogia: null, naoGaste: FAMILIAS[familia].cuidado ?? null };
   return SISTEMAS[sistemaDoCodigo(codigo)] ?? null;
+}
+// A mesma coisa para a falha de outro módulo: quem diz o sistema é o assunto dela e, sem ele, quem a guardou.
+const DO_ASSUNTO = { r: 'abs', b: 'abs', f: 'abs', g: 'abs', i: 'freio', t: 'bateria', a: 'airbag', p: 'airbag', l: 'airbag', c: 'airbag', x: 'airbag', o: 'airbag' };
+const DO_MODULO = { ABS: 'abs', airbag: 'airbag', direção: 'direcao' };
+const COM_CAUSAS = /[rait]/; // as causas mais comuns do sistema são as desta peça. Nas outras, a página conta só o que o sistema faz
+export function entenderModulo({ codigo, assunto, quem }) {
+  if (!assunto && /^[PU]/.test(codigo)) return entender(codigo);
+  const q = SISTEMAS[DO_ASSUNTO[assunto] ?? quem.map((m) => DO_MODULO[m]).find(Boolean)];
+  if (!q) return null;
+  return COM_CAUSAS.test(assunto ?? '') || q === SISTEMAS.direcao ? q : { ...q, causas: [], confirma: [], evita: [] };
 }
 export const tituloDaFalha = (codigo) => maiuscula(nomeDaFalha(codigo).texto);

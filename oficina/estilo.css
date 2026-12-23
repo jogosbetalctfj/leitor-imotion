@@ -68,6 +68,7 @@ button.disco:active { background: #0b3f43; }
 .apoio { color: var(--suave); font-size: .94rem; }
 .apoio:empty { display: none; }
 .centro { text-align: center; }
+.achados { text-align: center; font-weight: 600; }
 
 .bloco, .dobra { background: var(--papel); border: 1px solid var(--linha); border-radius: var(--raio); padding: 14px; }
 .bloco { display: grid; gap: 10px; }

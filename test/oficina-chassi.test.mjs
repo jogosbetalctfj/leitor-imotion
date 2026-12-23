@@ -2,7 +2,7 @@
 // e a marca e o ano ou estão certos ou ficam AUSENTES.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ELM, TempoEsgotado } from '../src/elm.js';
+import { TempoEsgotado } from '../src/elm.js';
 import { hex2 } from '../src/protocolo.js';
 import { Casos } from '../oficina/casos.js';
 import { DESCARTADO, FABRICANTES, marcaEAno } from '../oficina/chassi.js';
@@ -11,9 +11,10 @@ import { veredito } from '../oficina/exames.js';
 import { lerMotor } from '../oficina/leitura-oficina.js';
 import { letrasDoModo9, numeroDaCentral } from '../oficina/sensores.js';
 import { textoDaFalha, textoDaLeitura } from '../oficina/texto.js';
+import { ELMOficina } from '../oficina/trava.js';
 
 async function ler(carro, { quebraEm, antesDePedir } = {}) {
-  const elm = new ELM(new CarroOficina(carro, { atraso: 0 }));
+  const elm = new ELMOficina(new CarroOficina(carro, { atraso: 0 }));
   await elm.t.abrir();
   const escrever = elm.t.escrever.bind(elm.t);
   elm.t.escrever = async (x) => {
@@ -76,7 +77,7 @@ test('o chassi é pedido uma vez só, na ficha de fábrica, e some do registro a
 
 test('resposta do chassi que chega atrasada também é descartada', async () => {
   const chassi = CARROS.falhando.modulos[0].chassi;
-  const elm = new ELM(new CarroOficina(CARROS.falhando, { atraso: 0 }));
+  const elm = new ELMOficina(new CarroOficina(CARROS.falhando, { atraso: 0 }));
   const enviar = elm.enviar.bind(elm);
   // o adaptador demora: o pedido esgota o tempo, e o chassi chega grudado na resposta do comando seguinte
   let guardada = null;

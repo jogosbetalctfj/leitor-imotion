@@ -10,6 +10,7 @@ import { SISTEMAS, sistemaDoCodigo } from '../oficina/saber/causas.js';
 import { FONTES, fonte } from '../oficina/saber/fontes.js';
 import { COM_CUIDADOS, sobreAMarca } from '../oficina/saber/marcas.js';
 import { modeloDoChassi } from '../oficina/saber/modelos.js';
+import { ONDE_LEMOS } from '../oficina/saber/modulos.js';
 import { SEM_ALERTA } from '../oficina/saber/queixas.js';
 import { OUTROS_NOMES } from '../oficina/saber/nomes.js';
 import { diagnosticar } from '../oficina/diagnostico.js';
@@ -22,7 +23,7 @@ const guiasDoCambio = [{ marca: 'Volkswagen', modelo: 'Gol' }, { marca: 'Volkswa
 test('toda fonte citada existe, com nome, data e endereço, e toda fonte da lista é usada', () => {
   const citadas = new Set([
     ...Object.values(SISTEMAS).flatMap((s) => s.fontes), ...Object.values(FAMILIAS).flatMap((f) => f.fontes), ...Object.values(SISTEMAS_DE_CAMBIO).flatMap((s) => s.fontes),
-    ...RECALLS_DUALOGIC.map((r) => r.fonte), ...[...todosOsAssuntos, ...guiasDoCambio].flatMap((a) => a.fontes), ...Object.values(SEM_ALERTA).flatMap((q) => q.fontes), ...HIPOTESES.flatMap((h) => h.fontes ?? []), ...FONTES_DOS_EXAMES,
+    ...RECALLS_DUALOGIC.map((r) => r.fonte), ...[...todosOsAssuntos, ...guiasDoCambio].flatMap((a) => a.fontes), ...Object.values(SEM_ALERTA).flatMap((q) => q.fontes), ...HIPOTESES.flatMap((h) => h.fontes ?? []), ...FONTES_DOS_EXAMES, ...ONDE_LEMOS,
   ]);
   for (const id of citadas) {
     const f = fonte(id);

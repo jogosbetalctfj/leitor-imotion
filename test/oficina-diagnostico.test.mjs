@@ -2,15 +2,15 @@
 // sem alerta não há causa inventada; todo alerta ganha uma explicação; falhas da mesma raiz ficam juntas; a pergunta só vem depois, e só se muda alguma coisa.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ELM } from '../src/elm.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { PERGUNTAS, diagnosticar, entender } from '../oficina/diagnostico.js';
 import { acharAlertas, examinar, situacao, veredito } from '../oficina/exames.js';
 import { NOMES } from '../oficina/falhas.js';
 import { lerMotor } from '../oficina/leitura-oficina.js';
 import { SENSORES } from '../oficina/sensores.js';
+import { ELMOficina } from '../oficina/trava.js';
 
-const doCarro = async (nome) => lerMotor(new ELM(new CarroOficina(CARROS[nome], { atraso: 0 })));
+const doCarro = async (nome) => lerMotor(new ELMOficina(new CarroOficina(CARROS[nome], { atraso: 0 })));
 
 // Um carro quente, na marcha lenta e em ordem; cada teste muda só o que interessa.
 const EM_ORDEM = { 0x0c: 800, 0x05: 90, 0x0b: 36, 0x06: 1.6, 0x07: -0.8, 0x0d: 0, 0x0f: 38, 0x31: 1240, 0x42: 14 };

@@ -1,5 +1,4 @@
 // Tela da oficina: Ler → ver o que o carro mostrou e a causa mais provável → conferir e mandar no WhatsApp.
-import { ELM } from '../src/elm.js';
 import { temSerial } from '../src/transporte.js';
 import { Casos, identidade, textoDaContagem } from './casos.js';
 import { CARROS, CarroOficina } from './demo-oficina.js';
@@ -11,6 +10,7 @@ import { TransporteLembrado, motivoDaAbertura } from './ligacao.js';
 import { $, botao, el, pergunta } from './pecas.js';
 import { abrirResultado, perguntaDasQueixas, perguntaDoCombustivel, perguntaDoGas } from './resultado.js';
 import { ANOS, navegador, nomeDoCarro, perguntaCombustivel, textoDaFalha, textoDaLeitura, textoParaODono } from './texto.js';
+import { ELMOficina } from './trava.js';
 
 const params = new URLSearchParams(location.search);
 const demo = CARROS[params.get('demo')] ?? null;
@@ -23,6 +23,7 @@ let telaAcesa = Promise.resolve(null);
 let atual = null; // leitura na tela
 let pedido = {}; // o último toque em Ler: "Tentar de novo" repete o mesmo
 let espera = null; // AbortController, enquanto a página espera o motor esquentar
+let busca = null; // outro, enquanto procura os outros módulos: parar aqui não perde o que já foi lido
 let falhaAtual = null; // última tentativa que não leu
 let envio = null; // { texto(), aoMandar }
 let mostrarTodas = false;
@@ -46,6 +47,7 @@ addEventListener('popstate', () => {
   if (!ocupado) return mostrar('inicio');
   history.pushState({ dentro: true }, ''); // no meio da leitura, fica
   espera?.abort('parar');
+  if (!$('bt-chega').hidden) busca?.abort();
 });
 
 const voltarAoInicio = () => (history.state?.dentro ? history.back() : mostrar('inicio'));
@@ -80,7 +82,7 @@ async function ler(op = {}) {
   avancar({ i: 0, de: op.soCambio ? 2 : 6, texto: PASSOS.adaptador, id: 'adaptador' });
   mostrar('lendo');
   const t = demo ? new CarroOficina(demo, { atraso: automatico ? 0 : 60 }) : new TransporteLembrado();
-  const elm = new ELM(t);
+  const elm = new ELMOficina(t);
   let semAdaptador = null;
   let aberto = false;
   try {
@@ -91,7 +93,8 @@ async function ler(op = {}) {
     if (calor?.etapa) return naoLeu(calor, elm.log);
     if (calor?.motivo === 'parar') return abrirLeitura(op.antes);
     if (calor) mostrar('lendo');
-    const r = await lerMotor(elm, { aoPasso: avancar });
+    busca = new AbortController();
+    const r = await lerMotor(elm, { aoPasso: avancar, sinal: busca.signal });
     if (!r.ok) return naoLeu(r, elm.log);
     if (calor) r.espera = calor;
     const caso = casos.novaLeitura(r, elm.log);
@@ -156,8 +159,9 @@ const APOIO_DO_PASSO = {
   carro: 'Em carro mais antigo, leva até 20 segundos.',
   ficha: 'Marca, ano e modelo saem do próprio carro.',
   cambio: 'Leva uns 10 segundos. Não desligue a ignição.',
+  outros: 'ABS, airbag, painel e o que mais responder. Leva até 45 segundos.',
 };
-function avancar({ i, de, texto, id }) {
+function avancar({ i, de, texto, id, achados = [] }) {
   $('anel').style.setProperty('--feito', String((i / de) * 100));
   $('anel').setAttribute('aria-valuemax', String(de));
   $('anel').setAttribute('aria-valuenow', String(i));
@@ -165,7 +169,15 @@ function avancar({ i, de, texto, id }) {
   $('anel-de').textContent = `de ${de}`;
   $('passo').textContent = texto;
   $('passo-apoio').textContent = APOIO_DO_PASSO[id] ?? 'Não desligue a ignição.';
+  $('achados').hidden = !achados.length;
+  $('achados').textContent = achados.length ? `Já responderam: ${emFrase(achados)}` : '';
+  $('bt-chega').hidden = id !== 'outros';
 }
+$('bt-chega').onclick = () => {
+  busca?.abort();
+  $('bt-chega').hidden = true;
+  $('passo-apoio').textContent = 'Parando: falta só terminar a conversa com este módulo.';
+};
 
 function semEscolha(etapa) {
   if (etapa === 'cancelou') $('primeira-vez').open = true;
