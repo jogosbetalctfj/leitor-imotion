@@ -6,7 +6,7 @@ import { ELM, TempoEsgotado } from '../src/elm.js';
 import { exigirSomenteLeitura } from '../src/somente-leitura.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { veredito } from '../oficina/exames.js';
-import { PASSOS, lerMotor } from '../oficina/leitura-oficina.js';
+import { PASSOS, lerMotor, relerCambio } from '../oficina/leitura-oficina.js';
 import { lerEscapamento, lerQueima, lerSensor, lerSonda, lerTestes, lerViagens, nomeDaSonda } from '../oficina/sensores.js';
 import { ausentes, foraDoAlcance, outroModulo } from '../oficina/texto.js';
 
@@ -86,6 +86,29 @@ test('a ligação caiu na parte do câmbio: a leitura do motor continua valendo'
   const r = await lerMotor(elm);
   assert.deepEqual([r.ok, r.cambio.estado, r.cambio.falhas], [true, 'caiu', null]);
   assert.ok(r.sensores.length > 5);
+});
+
+test('câmbio de novo: só ele, sem repetir o motor, e o que der errado vira estado, nunca erro na tela', async () => {
+  const { r } = await ler(CARROS.imotion);
+  const abrir = async (carro, opcoes) => {
+    const elm = new ELM(new CarroOficina(carro, { atraso: 0, ...opcoes }));
+    await elm.t.abrir();
+    const passos = [];
+    return { cambio: await relerCambio(elm, r, { aoPasso: (p) => passos.push(p.id) }), passos, elm };
+  };
+  const { cambio, passos, elm } = await abrir(CARROS.imotion);
+  assert.deepEqual(cambio, r.cambio);
+  assert.deepEqual(passos, ['adaptador', 'cambio']);
+  assert.ok(!enviados(elm).some((c) => /^0[1-9]/.test(c)), 'não pergunta nada ao motor');
+  assert.equal((await abrir({ ...CARROS.imotion, cambioK: null })).cambio.estado, 'não respondeu');
+  assert.equal((await abrir({ ...CARROS.imotion, caiDepoisDe: 12 })).cambio.estado, 'caiu');
+  const mudo = await (async () => {
+    const e = new ELM(new CarroOficina(CARROS.adaptador, { atraso: 0 }));
+    await e.t.abrir();
+    e.enviar = async () => { throw new TempoEsgotado('mudo'); };
+    return relerCambio(e, r);
+  })();
+  assert.equal(mudo.estado, 'sem adaptador');
 });
 
 test('falhas de queima por cilindro e viagens: o que o carro mede sozinho', async () => {

@@ -33,7 +33,7 @@ export const PASSOS = {
 const SEMPRE = ['adaptador', 'carro', 'ficha', 'falhas', 'retrato', 'sensores'];
 
 // Bateria de 12 V não passa disso nem com o alternador descontrolado; caminhão e ônibus começam em 24.
-export const TENSAO_DE_24 = 18;
+const TENSAO_DE_24 = 18;
 
 const VOLTAS = 8; // quantas vezes repete os sensores rápidos, para ver se estão firmes
 const SEGUNDOS_DE_VOLTAS = 8; // na linha K, que é lenta, para antes
@@ -77,6 +77,23 @@ export async function lerMotor(elm, opcoes) {
     return await lerTudo(elm, opcoes);
   } finally {
     descartarChassi(elm.log); // de novo, no fim: uma resposta atrasada também sai, tenha a leitura terminado ou não
+  }
+}
+
+// Só o câmbio, sem repetir o motor: para quando ele não respondeu na leitura (r). Nunca falha: o que deu errado vira o estado do câmbio.
+export async function relerCambio(elm, r, { aoPasso } = {}) {
+  const passo = (i, id) => aoPasso?.({ i, de: 2, texto: PASSOS[id], id });
+  const nada = (estado) => ({ estado, caminho: null, identificacao: null, falhas: null, valores: [] });
+  try {
+    passo(0, 'adaptador');
+    const adaptador = await acordarAdaptador(elm);
+    if (!adaptador) return nada('sem adaptador');
+    passo(1, 'cambio');
+    const can = ehCAN(r.rede?.numero);
+    if (can && !(await ligarCarro(elm)).ok) return nada('não respondeu'); // na rede CAN, o adaptador precisa achar o carro antes
+    return await lerCambioVW(elm, { can });
+  } catch {
+    return nada('caiu');
   }
 }
 
@@ -225,7 +242,7 @@ async function lerTudo(elm, { aoPasso, agora = () => new Date() } = {}) {
       r.cambio = await lerCambioVW(elm, { can });
     }
   } catch {
-    if (comIMotion) r.cambio ??= { estado: 'caiu', falhas: null, valores: [] };
+    if (comIMotion) r.cambio ??= { estado: 'caiu', caminho: null, identificacao: null, falhas: null, valores: [] };
   }
   r.segundos = Math.round((Date.now() - inicio) / 1000);
   return r;

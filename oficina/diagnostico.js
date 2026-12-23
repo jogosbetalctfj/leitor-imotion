@@ -73,7 +73,7 @@ function montar(h, c, s) {
   return {
     id: h.id, titulo: texto(h.titulo, s), sistema: h.sistema ?? null, familia: h.familia ?? null, peso: c.peso, forca, explica: [...c.explica], responde: [...c.responde],
     pistas: c.pistas, contra: c.contra, falta: [...new Set(c.falta)], porque: texto(h.porque, s), teste: texto(h.teste, s), cadeia: h.cadeia?.(s) ?? [],
-    evita: h.evita ?? q?.evita ?? [], naoGaste: q && !q.naoGaste.startsWith('AUSENTE') ? q.naoGaste : null, fontes: h.fontes ?? q?.fontes ?? [], pare: Boolean(texto(h.pare, s)), antes: Boolean(h.antes), soSistema: Boolean(h.soSistema),
+    evita: h.evita ?? q?.evita ?? [], naoGaste: h.naoGaste !== undefined ? h.naoGaste : q && !q.naoGaste.startsWith('AUSENTE') ? q.naoGaste : null, fontes: h.fontes ?? q?.fontes ?? [], pare: Boolean(texto(h.pare, s)), antes: Boolean(h.antes), soSistema: Boolean(h.soSistema),
   };
 }
 
@@ -140,17 +140,17 @@ const misturaFora = (s) => s.tem(MISTURA) || Math.abs(s.ajuste ?? 0) > 10;
 // se(s): a pergunta tem a ver com o que este carro acusou, ou com o sintoma que a pessoa marcou?
 export const PERGUNTAS = [
   {
-    id: 'quando', titulo: 'Quando acontece?', apoio: 'pode marcar mais de um', varias: true, opcoes: ['Frio', 'Quente', 'Na marcha lenta', 'Acelerando', 'Na chuva', 'O tempo todo'],
+    id: 'quando', curto: 'quando acontece', titulo: 'Quando acontece?', apoio: 'pode marcar mais de um', varias: true, opcoes: ['Frio', 'Quente', 'Na marcha lenta', 'Acelerando', 'Na chuva', 'O tempo todo'],
     se: (s) => s.queimaRuim || misturaFora(s) || s.tem(/^P038|^P06[78]/) || algum(s, 'Falhando', 'Sem força', 'Não pega'),
   },
-  { id: 'velas', titulo: 'As velas foram trocadas há pouco?', apoio: 'nos últimos 20 mil km', opcoes: SIM_NAO, se: (s) => s.queimaRuim || algum(s, 'Falhando') },
-  { id: 'depoisDeAbastecer', titulo: 'Fica ruim de pegar logo depois de abastecer?', opcoes: SIM_NAO, se: (s) => !s.diesel && (s.tem(/^P04[2-5]/) || s.ajuste < -10 || s.tem(/^P017[25]/) || algum(s, 'Não pega')) },
-  { id: 'outroPosto', titulo: 'Começou depois de abastecer, ou de trocar o combustível?', opcoes: SIM_NAO, se: (s) => misturaFora(s) || s.queimaGeral || algum(s, 'Falhando') },
-  { id: 'completaAgua', titulo: 'Precisa completar a água do motor?', opcoes: SIM_NAO, se: (s) => s.tem(/^P0217|^P048[0-5]|^P012[568]|^P2560/) || s.agua >= 108 || algum(s, 'Esquentando') },
-  { id: 'mexeuBateria', titulo: 'A bateria foi desligada ou trocada há pouco?', opcoes: SIM_NAO, se: (s) => s.tem(/^P05(0[5-9]|1[0189])|^P063[89]|^P21(0\d|1\d|7[2-6])/) },
-  { id: 'parado', titulo: 'Ficou vários dias parado?', opcoes: SIM_NAO, se: (s) => s.tem(/^P056[0-2]/) || ['descarregada', 'baixa'].includes(s.ex.tensao?.estado) || algum(s, 'Não pega') },
-  { id: 'oleo', titulo: 'A troca de óleo está em dia?', opcoes: SIM_NAO, se: (s) => s.tem(/^P00(1|2[0-5])|^P052[0-4]|^P20(8[89]|9[0-5])|^P26(4[5-9]|5\d|6[0-4])/) },
-  { id: 'trajetoCurto', titulo: 'Só roda perto, menos de 15 minutos por vez?', opcoes: SIM_NAO, se: (s) => s.diesel && !s.r.viagens && s.tem(/^P200[23]|^P24(4[AB]|5|6)|^P040/) },
+  { id: 'velas', curto: 'velas trocadas há pouco', titulo: 'As velas foram trocadas há pouco?', apoio: 'nos últimos 20 mil km', opcoes: SIM_NAO, se: (s) => s.queimaRuim || algum(s, 'Falhando') },
+  { id: 'depoisDeAbastecer', curto: 'ruim de pegar depois de abastecer', titulo: 'Fica ruim de pegar logo depois de abastecer?', opcoes: SIM_NAO, se: (s) => !s.diesel && (s.tem(/^P04[2-5]/) || s.ajuste < -10 || s.tem(/^P017[25]/) || algum(s, 'Não pega')) },
+  { id: 'outroPosto', curto: 'começou depois de abastecer', titulo: 'Começou depois de abastecer, ou de trocar o combustível?', opcoes: SIM_NAO, se: (s) => misturaFora(s) || s.queimaGeral || algum(s, 'Falhando') },
+  { id: 'completaAgua', curto: 'completa a água', titulo: 'Precisa completar a água do motor?', opcoes: SIM_NAO, se: (s) => s.tem(/^P0217|^P048[0-5]|^P012[568]|^P2560/) || s.agua >= 108 || algum(s, 'Esquentando') },
+  { id: 'mexeuBateria', curto: 'bateria desligada há pouco', titulo: 'A bateria foi desligada ou trocada há pouco?', opcoes: SIM_NAO, se: (s) => s.tem(/^P05(0[5-9]|1[0189])|^P063[89]|^P21(0\d|1\d|7[2-6])/) },
+  { id: 'parado', curto: 'ficou dias parado', titulo: 'Ficou vários dias parado?', opcoes: SIM_NAO, se: (s) => s.tem(/^P056[0-2]/) || ['descarregada', 'baixa'].includes(s.ex.tensao?.estado) || algum(s, 'Não pega') },
+  { id: 'oleo', curto: 'óleo em dia', titulo: 'A troca de óleo está em dia?', opcoes: SIM_NAO, se: (s) => s.tem(/^P00(1|2[0-5])|^P052[0-4]|^P20(8[89]|9[0-5])|^P26(4[5-9]|5\d|6[0-4])/) },
+  { id: 'trajetoCurto', curto: 'só roda perto', titulo: 'Só roda perto, menos de 15 minutos por vez?', opcoes: SIM_NAO, se: (s) => s.diesel && !s.r.viagens && s.tem(/^P200[23]|^P24(4[AB]|5|6)|^P040/) },
 ];
 const NO_MAXIMO = 3;
 

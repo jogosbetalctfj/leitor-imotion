@@ -1,18 +1,17 @@
-// Tela da oficina: Ler → ver o que o carro respondeu → conferir e mandar no WhatsApp.
+// Tela da oficina: Ler → ver o que o carro mostrou e a causa mais provável → conferir e mandar no WhatsApp.
 import { ELM } from '../src/elm.js';
 import { temSerial } from '../src/transporte.js';
 import { Casos, identidade, textoDaContagem } from './casos.js';
 import { CARROS, CarroOficina } from './demo-oficina.js';
 import { QUENTE, esperarEsquentar, faltam } from './esquentar.js';
-import { nomeDaFalha } from './falhas.js';
-import { PASSOS, lerMotor, veredito } from './leitura-oficina.js';
+import { acharAlertas, situacao, veredito } from './exames.js';
+import { dataHora, emFrase, numero, plural } from './formato.js';
+import { PASSOS, lerMotor, relerCambio } from './leitura-oficina.js';
 import { TransporteLembrado, motivoDaAbertura } from './ligacao.js';
-import {
-  ANOS, COMBUSTIVEIS, QUEIXAS, aquecimento, ausentes, avisoDoCambio, carroPelaCentral, dataHora, emFrase, foraDoAlcance, medidas, navegador, notaDoMotorFrio, numero, outroModulo, textoDaFalha,
-  textoDaLeitura, valor,
-} from './texto.js';
+import { $, botao, el, pergunta } from './pecas.js';
+import { abrirResultado, perguntaDasQueixas, perguntaDoCombustivel, perguntaDoGas } from './resultado.js';
+import { ANOS, navegador, nomeDoCarro, perguntaCombustivel, textoDaFalha, textoDaLeitura, textoParaODono } from './texto.js';
 
-const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const demo = CARROS[params.get('demo')] ?? null;
 const automatico = Boolean(demo) && params.has('auto');
@@ -32,16 +31,6 @@ function memoriaPassageira() {
   const m = new Map();
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
 }
-
-function el(tag, classe, texto) {
-  const e = document.createElement(tag);
-  if (classe) e.className = classe;
-  if (texto !== undefined) e.textContent = texto;
-  return e;
-}
-const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
-const maiuscula = (t) => t[0].toUpperCase() + t.slice(1);
-const junto = (s) => valor(s).replace(' ', '\u00a0'); // número e unidade na mesma linha
 
 // ---------- telas ----------
 function mostrar(tela) {
@@ -79,15 +68,16 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------- ler: abre o adaptador, lê e solta, para outro app poder usar ----------
-// op: { escolher, mostrarTodos } para o adaptador; { antes } = releitura desta leitura; { esquentar } = espera o motor esquentar e só então lê
+// op: { escolher, mostrarTodos } para o adaptador; { antes } = releitura desta leitura; { esquentar } = espera o motor esquentar e só então lê;
+//     { soCambio } = procura só o câmbio e junta na leitura de antes
 async function ler(op = {}) {
   if (ocupado) return;
-  pedido = { antes: op.antes, esquentar: op.esquentar };
+  pedido = { antes: op.antes, esquentar: op.esquentar, soCambio: op.soCambio };
   recado();
   if (!demo && !temSerial()) return naoLeu({ etapa: 'sem-navegador' });
   ocupado = true;
   manterTelaAcesa(true);
-  avancar(0);
+  avancar({ i: 0, de: op.soCambio ? 2 : 6, texto: PASSOS.adaptador, id: 'adaptador' });
   mostrar('lendo');
   const t = demo ? new CarroOficina(demo, { atraso: automatico ? 0 : 60 }) : new TransporteLembrado();
   const elm = new ELM(t);
@@ -96,11 +86,12 @@ async function ler(op = {}) {
   try {
     await t.abrir(op);
     aberto = true;
+    if (op.soCambio) return await juntarCambio(elm, op.antes);
     const calor = op.esquentar ? await esperarNaTela(elm) : null;
     if (calor?.etapa) return naoLeu(calor, elm.log);
     if (calor?.motivo === 'parar') return abrirLeitura(op.antes);
     if (calor) mostrar('lendo');
-    const r = await lerMotor(elm, { aoPasso: ({ i }) => avancar(i) });
+    const r = await lerMotor(elm, { aoPasso: avancar });
     if (!r.ok) return naoLeu(r, elm.log);
     if (calor) r.espera = calor;
     const caso = casos.novaLeitura(r, elm.log);
@@ -115,11 +106,20 @@ async function ler(op = {}) {
     manterTelaAcesa(false);
     ocupado = false;
   }
-  if (semAdaptador) semEscolha(semAdaptador);
+  if (semAdaptador && op.soCambio) abrirLeitura(op.antes);
+  else if (semAdaptador) semEscolha(semAdaptador);
 }
 
 // "Ler de novo" vale como o mesmo carro só quando a central confirma. Quem esperou o motor esquentar não trocou de carro.
 const releitura = (caso, { antes, esquentar }) => antes && casos.anteriorIgual(caso)?.n === antes.n && (esquentar || identidade(caso.leitura));
+
+// O câmbio que não respondeu na hora: tenta só ele, sem repetir o motor. O que vier entra na mesma leitura.
+async function juntarCambio(elm, caso) {
+  const cambio = await relerCambio(elm, caso.leitura, { aoPasso: avancar });
+  casos.mudar(caso.n, { leitura: { ...caso.leitura, cambio }, log: [...caso.log, ...elm.log] });
+  abrirLeitura(caso);
+  $('t-levantamento').scrollIntoView();
+}
 
 async function esperarNaTela(elm) {
   espera = new AbortController();
@@ -152,12 +152,19 @@ function pintarEspera(medidas) {
 $('bt-ler-agora').onclick = () => espera?.abort('a pedido');
 $('bt-parar').onclick = () => espera?.abort('parar');
 
-function avancar(i) {
-  $('anel').style.setProperty('--feito', String((i / PASSOS.length) * 100));
+const APOIO_DO_PASSO = {
+  carro: 'Em carro mais antigo, leva até 20 segundos.',
+  ficha: 'Marca, ano e modelo saem do próprio carro.',
+  cambio: 'Leva uns 10 segundos. Não desligue a ignição.',
+};
+function avancar({ i, de, texto, id }) {
+  $('anel').style.setProperty('--feito', String((i / de) * 100));
+  $('anel').setAttribute('aria-valuemax', String(de));
   $('anel').setAttribute('aria-valuenow', String(i));
   $('anel-numero').textContent = String(i + 1);
-  $('passo').textContent = PASSOS[i];
-  $('passo-apoio').textContent = i === 1 ? 'Em carro mais antigo, leva até 20 segundos.' : 'Não desligue a ignição.';
+  $('anel-de').textContent = `de ${de}`;
+  $('passo').textContent = texto;
+  $('passo-apoio').textContent = APOIO_DO_PASSO[id] ?? 'Não desligue a ignição.';
 }
 
 function semEscolha(etapa) {
@@ -188,7 +195,11 @@ const DICAS = {
     'Veja se a ignição está ligada, com o painel aceso.',
     'Empurre o adaptador até o fim na tomada.',
     'Leia outro carro. Se ele responder, o adaptador está bom.',
-    'Carro até 2008 pode não ter o padrão que este leitor usa. Isso não é defeito do carro.',
+    'Carro até 2008 pode não ter o padrão que este leitor usa. Elétrico puro também pode não responder. Isso não é defeito do carro.',
+  ]],
+  voltagem: ['Tire o adaptador da tomada agora', 'Esta tomada tem mais de 18 V, e o adaptador é feito para 12 V.', [
+    'Caminhão ou ônibus de 24 V: este adaptador não serve direto na tomada. Existe cabo conversor de 24 para 12 V, que ainda não testamos.',
+    'É carro ou picape? Tensão assim é defeito grave na carga da bateria. Desligue o motor e chame um eletricista.',
   ]],
   caiu: ['A ligação caiu no meio da leitura', 'O que chegou até ali não vale. Leia de novo.', [
     'Fique perto do carro com o celular.',
@@ -202,7 +213,10 @@ function naoLeu({ etapa, motivo = null }, log = []) {
   $('falhou-titulo').textContent = titulo;
   $('falhou-resumo').textContent = resumo;
   $('falhou-dicas').replaceChildren(...dicas.map((d) => el('li', '', d)));
-  for (const id of ['bt-de-novo', 'falhou-acoes', 'falhou-ano']) $(id).hidden = semNavegador;
+  const naoInsistir = etapa === 'voltagem'; // repetir com o adaptador numa tomada de 24 V estraga o adaptador
+  $('falhou-resumo').parentElement.className = `veredito ${naoInsistir ? 'falha' : 'aviso'}`;
+  for (const id of ['bt-de-novo', 'bt-falhou-trocar', 'falhou-ano']) $(id).hidden = semNavegador || naoInsistir;
+  $('falhou-acoes').hidden = semNavegador;
   if (!semNavegador) {
     const registro = casos.tentativa(etapa);
     falhaAtual = { etapa, motivo, log, registro };
@@ -214,160 +228,12 @@ function naoLeu({ etapa, motivo = null }, log = []) {
   mostrar('falhou');
 }
 
-// ---------- perguntas em toques ----------
-function pergunta(titulo, opcoes, obter, mudar, { apoio, varias } = {}) {
-  const g = el('fieldset', 'pergunta');
-  const lg = el('legend', '', titulo);
-  if (apoio) lg.append(' ', el('small', '', apoio));
-  const fila = el('div', 'opcoes');
-  const marcada = (o) => (varias ? obter().includes(o) : obter() === o);
-  const pintar = () => [...fila.children].forEach((b) => b.setAttribute('aria-pressed', String(marcada(b.textContent))));
-  for (const o of opcoes) {
-    const b = el('button', 'opcao', o);
-    b.type = 'button';
-    b.onclick = () => {
-      if (varias) mudar(marcada(o) ? obter().filter((x) => x !== o) : [...obter(), o]);
-      else mudar(marcada(o) ? null : o);
-      pintar();
-    };
-    fila.append(b);
-  }
-  pintar();
-  g.append(lg, fila);
-  return g;
-}
-
-// ---------- resultado ----------
-function par(s) {
-  const d = el('div');
-  d.append(el('dt', '', s.nome), el('dd', '', valor(s)));
-  return d;
-}
-const parDeTexto = (nome, texto) => {
-  const d = el('div');
-  d.append(el('dt', '', nome), el('dd', '', texto));
-  return d;
-};
-
-function tituloDoVeredito(r) {
-  return {
-    falha: plural(r.falhas.length, 'falha guardada', 'falhas guardadas'),
-    pendente: plural(r.falhas.length, 'falha ainda não confirmada', 'falhas ainda não confirmadas'),
-    incompleta: 'Leitura incompleta',
-    limpa: 'Nenhuma falha guardada no motor',
-  }[veredito(r)];
-}
-
-// O que muda o sentido do resultado e o mecânico precisa saber antes de confiar nele.
-function notaDoVeredito(r) {
-  if (r.listas.confirmada !== 'lida') {
-    return r.contagem
-      ? `O carro diz ter ${plural(r.contagem, 'falha confirmada', 'falhas confirmadas')}, mas a lista não chegou inteira. Leia de novo.`
-      : 'A lista de falhas não chegou. Leia de novo.';
-  }
-  const km = r.sensores.find((s) => s.pid === 0x31);
-  if (km?.valor < 100) return `A memória de falhas foi apagada há só ${junto(km)}. Uma falha antiga ainda pode voltar.`;
-  const faltam = r.testes?.filter((t) => !t.completo).length;
-  if (!r.falhas.length && faltam) return `${plural(faltam, 'teste interno do carro ainda não rodou', 'testes internos do carro ainda não rodaram')}: uma falha ainda pode aparecer.`;
-  if (r.luz === false && r.motorLigado === false) return 'Com o motor parado, a luz acende no painel só como teste.';
-  return '';
-}
-
-const NA_FRENTE = [0x0c, 0x05, 0x0b, 0x10, 0x11, 0x06, 0x07]; // o que se olha primeiro, depois da tensão; o resto fica na dobra
-
+// ---------- resultado (a tela em si está em resultado.js) ----------
 function abrirLeitura(caso) {
   atual = caso;
-  const r = caso.leitura;
-  const motor = r.motorLigado === null ? '' : ` · motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
-  $('veredito').className = `veredito ${veredito(r)}`;
-  $('leitura-numero').textContent = `Leitura ${numero(caso.n)} · ${dataHora(r.quando)}`;
-  $('veredito-titulo').textContent = tituloDoVeredito(r);
-  $('veredito-apoio').textContent = `Luz da injeção ${r.luz === null ? 'não informada pelo carro' : r.luz ? 'acesa' : 'apagada'}${motor}`;
-  $('veredito-nota').textContent = casos.guardou ? notaDoVeredito(r) : 'O celular não guardou esta leitura. Mande agora, antes de sair desta tela.';
-  $('anotar-numero').textContent = numero(caso.n);
-  $('carro').hidden = !r.carro;
-  $('carro-nome').textContent = carroPelaCentral(r);
-  pintarMesmoCarro();
-
-  $('falhas').replaceChildren(...r.falhas.map((f) => {
-    const d = el('article', 'falha-item');
-    const l = el('div', 'linha');
-    const tom = f.tipos.some((t) => t !== 'pendente') ? 'falha' : 'pendente';
-    l.append(el('span', 'codigo', f.codigo), el('span', `tipo tom-${tom}`, emFrase(f.tipos)));
-    const { texto } = nomeDaFalha(f.codigo);
-    d.append(l, el('p', 'texto', maiuscula(texto)));
-    const m = outroModulo(r, f);
-    if (m) d.append(el('p', 'modulo', `Veio de outro módulo do carro (${m}), não do motor.`));
-    return d;
-  }));
-  $('proximo').textContent = r.falhas.length
-    ? 'O código mostra onde dói, não qual peça trocar. Mande a leitura: o que testar primeiro volta pelo WhatsApp.'
-    : veredito(r) === 'limpa' ? `${maiuscula(emFrase(foraDoAlcance(r)))} não entram nesta leitura. O carro tem sintoma mesmo sem código? Mande a leitura também.` : '';
-
-  $('bloco-retrato').hidden = !r.retrato.valores.length;
-  $('retrato-titulo').textContent = `Quando a ${r.retrato.codigo} apareceu`;
-  $('retrato').replaceChildren(...r.retrato.valores.map(par));
-
-  const agora = medidas(r);
-  const frio = notaDoMotorFrio(r);
-  const esperou = aquecimento(r);
-  const agua = r.sensores.find((s) => s.pid === 0x05);
-  // Só com o motor ligado. E quem já esperou até o fim não ganha nada esperando de novo.
-  $('frio').hidden = !frio || !r.motorLigado || (r.espera?.motivo ?? 'a pedido') !== 'a pedido';
-  $('frio-titulo').textContent = `Lido com o motor frio${agua ? `: ${valor(agua)}` : ''}`;
-  $('bloco-agora').hidden = !agora.length;
-  $('agora-titulo').textContent = r.motorLigado === null ? 'Agora' : `Agora, com o motor ${r.motorLigado ? 'ligado' : 'desligado'}`;
-  $('agora').replaceChildren(...agora.filter((s) => !s.pid || NA_FRENTE.includes(s.pid)).map(par));
-  $('agora-nota').textContent = [esperou && `Antes desta leitura, ${esperou}.`, frio].filter(Boolean).join(' ');
-  $('dobra-sensores').open = false;
-  $('todos-sensores').replaceChildren(
-    ...agora.map(par),
-    ...[['malha', r.malha], ['combustível, segundo o carro', r.combustivel], ['norma do carro', r.norma], ['número da central', r.central], ['ligação', r.rede.nome]].filter(([, v]) => v).map(([n, v]) => parDeTexto(n, v)),
-  );
-
-  const testes = r.testes ?? [];
-  const km = r.sensores.find((s) => s.pid === 0x31);
-  $('bloco-testes').hidden = !testes.length;
-  $('testes-titulo').textContent = `Testes internos do carro: ${testes.filter((t) => t.completo).length} de ${testes.length} completos`;
-  $('testes-apoio').textContent = km
-    ? `A memória de falhas foi apagada há ${junto(km)}, por aparelho ou bateria desligada. Os testes rodam de novo com o uso.`
-    : 'Eles voltam a rodar com o uso depois que a memória de falhas é apagada.';
-  $('testes').replaceChildren(...testes.map((t) => el('li', t.completo ? '' : 'falta', t.completo ? t.nome : `${t.nome}: ainda não rodou`)));
-
-  $('ausentes').replaceChildren(...[`${emFrase(foraDoAlcance(r))} (este leitor só lê o motor)`, ...ausentes(r)].map((t) => el('li', '', t)));
-  $('apagou').hidden = veredito(r) === 'limpa';
-  $('apagou').replaceChildren(pergunta('Precisou apagar a falha com outro aparelho?', ['Sim'], () => (atual.apagou ? 'Sim' : null), (v) => casos.mudar(atual.n, { apagou: Boolean(v) })));
+  abrirResultado(caso, { casos, esquentar: () => ler({ antes: atual, esquentar: true }), lerCambio: () => ler({ antes: atual, soCambio: true }) });
   $('bt-mandar').textContent = caso.enviada ? 'Mandar de novo' : 'Mandar no WhatsApp';
   mostrar('resultado');
-}
-
-// Aparece junto da pergunta, na hora de mandar, e fica na tela da leitura.
-function pintarCambio(caso, onde = $('cambio')) {
-  const aviso = avisoDoCambio(caso);
-  onde.hidden = !aviso;
-  if (!aviso) return;
-  const link = el('a', 'contorno', 'Abrir o leitor do câmbio');
-  link.href = '../';
-  link.target = '_blank'; // a leitura do motor continua aberta aqui
-  link.hidden = !aviso.leitor;
-  onde.replaceChildren(el('h2', '', aviso.titulo), el('p', 'apoio', aviso.texto), link);
-}
-
-// "É o mesmo carro da leitura 003": aparece quando a central disse a mesma coisa há pouco. Ligado, traz o que já foi respondido.
-function pintarMesmoCarro() {
-  pintarCambio(atual); // a queixa também vem junto
-  const outra = atual.mesmoCarro ? casos.achar(atual.mesmoCarro) : casos.anteriorIgual(atual);
-  $('mesmo').hidden = !outra;
-  $('apelido').value = atual.apelido;
-  if (!outra) return;
-  $('bt-mesmo').textContent = `É o mesmo carro da leitura ${numero(outra.n)}`;
-  $('bt-mesmo').setAttribute('aria-pressed', String(Boolean(atual.mesmoCarro)));
-  $('mesmo-apoio').textContent = atual.mesmoCarro ? 'O que você respondeu nela veio junto. É outro carro? Toque para desfazer.' : 'Toque para trazer o que você respondeu nela.';
-  $('bt-mesmo').onclick = () => {
-    if (atual.mesmoCarro) casos.separar(atual.n);
-    else casos.juntar(atual.n, outra.n);
-    pintarMesmoCarro();
-  };
 }
 
 // ---------- início ----------
@@ -376,15 +242,13 @@ function montarInicio() {
   const lista = mostrarTodas ? leituras : leituras.slice(0, 4);
   $('guardadas').hidden = !leituras.length;
   $('leituras').replaceChildren(...lista.map((c) => {
-    const v = veredito(c.leitura);
-    const b = el('button');
-    b.type = 'button';
-    const resumo = { falha: plural(c.leitura.falhas.length, 'falha', 'falhas'), pendente: 'não confirmada', limpa: 'sem falha', incompleta: 'incompleta' }[v];
-    b.append(el('span', 'n', numero(c.n)), el('span', 'quem', c.apelido || carroPelaCentral(c.leitura) || 'Sem apelido'), el('span', 'quando', `${dataHora(c.quando)}${c.enviada ? ' · mandada' : ''}`), el('span', `marca tom-${v}`, resumo));
-    b.onclick = () => abrirLeitura(c);
-    const li = el('li');
-    li.append(b);
-    return li;
+    const alertas = acharAlertas(situacao(c.leitura, c));
+    const v = veredito(c.leitura, c, alertas);
+    const resumo = { falha: plural(alertas.length, 'alerta', 'alertas'), pendente: 'não confirmado', limpa: 'sem alerta', incompleta: 'incompleta' }[v];
+    return el('li', '', botao([
+      el('span', 'n', numero(c.n)), el('span', 'quem', c.apelido || nomeDoCarro(c.leitura) || 'Sem apelido'),
+      el('span', 'quando', `${dataHora(c.quando)}${c.enviada ? ' · mandada' : ''}`), el('span', `marca tom-${v}`, resumo),
+    ], '', () => abrirLeitura(c)));
   }));
   $('bt-mais').hidden = mostrarTodas || leituras.length <= 4;
   $('dobra-contagem').hidden = !tentativas.length;
@@ -402,58 +266,62 @@ async function aparelho() {
   }
 }
 
-function abrirEnvio(titulo, texto, { perguntas = [], aoMandar } = {}) {
+// texto(): o que vai ser enviado, refeito a cada resposta. perguntas: o que ainda vale perguntar antes de mandar.
+function abrirEnvio(titulo, texto, { versao = [], perguntas = [], depois = '', aoMandar } = {}) {
   envio = { texto, aoMandar };
   $('envio-titulo').textContent = titulo;
+  $('envio-versao').replaceChildren(...versao);
   $('envio-perguntas').replaceChildren(...perguntas);
-  $('envio-perguntas').hidden = $('envio-depois').hidden = !perguntas.length;
+  $('envio-perguntas').hidden = !perguntas.length;
+  $('envio-depois').textContent = depois;
   $('bt-enviar').hidden = !navigator.share;
   $('bt-copiar').textContent = 'Copiar';
-  $('envio-texto').textContent = texto();
   $('envio-dobra').open = !perguntas.length;
+  refazerTexto();
   $('envio').showModal();
   $('envio').scrollTop = 0;
 }
 const refazerTexto = () => ($('envio-texto').textContent = envio.texto());
 
+const PARA_QUEM = ['Completa, para a oficina', 'Simples, para o dono do carro'];
 $('bt-mandar').onclick = async () => {
   const caso = atual;
-  const anoLido = caso.leitura.carro?.ano;
+  const { leitura: r, log } = caso;
   const ap = await aparelho();
-  const mudar = (campo) => (v) => {
-    casos.mudar(caso.n, { [campo]: v });
+  const simulado = Boolean(demo);
+  let simples = false;
+  // Só o que ainda não foi respondido na tela. Responder aqui também refaz o diagnóstico de lá.
+  const gas = caso.noGas == null && perguntaCombustivel(r) && perguntaDoGas();
+  const perguntas = [
+    !caso.queixas.length && perguntaDasQueixas(),
+    !caso.combustivel && perguntaCombustivel(r) && perguntaDoCombustivel(),
+    gas,
+    !r.carro?.ano && pergunta('Ano do carro', ANOS, () => caso.ano, (v) => casos.mudar(caso.n, { ano: v })),
+  ].filter(Boolean);
+  const ajustar = () => {
+    if (gas) gas.hidden = caso.combustivel !== 'GNV';
+    $('envio-perguntas').hidden = simples || perguntas.every((p) => p.hidden);
+    $('envio-depois').hidden = simples;
     refazerTexto();
   };
-  // Tocar em GNV só diz que o carro tem o kit. Em qual ele estava vem na pergunta seguinte, que só aparece nesse caso.
-  const NO_GAS = { true: 'Sim, no gás', false: 'Não, no álcool ou gasolina' };
-  const gas = pergunta('O motor estava mesmo no gás?', Object.values(NO_GAS), () => NO_GAS[caso.noGas], (v) => mudar('noGas')(v && v === NO_GAS.true));
-  gas.hidden = caso.combustivel !== 'GNV';
-  const mudarCombustivel = (v) => {
-    gas.hidden = v !== 'GNV';
-    mudar('combustivel')(v);
-  };
-  const cambio = el('div', 'bloco');
-  cambio.setAttribute('role', 'status');
-  pintarCambio(caso, cambio);
-  const mudarQueixas = (v) => {
-    mudar('queixas')(v);
-    pintarCambio(caso, cambio);
-    pintarCambio(caso);
-  };
-  abrirEnvio(`Mandar a leitura ${numero(caso.n)}`, () => textoDaLeitura(caso.leitura, caso, { log: caso.log, aparelho: ap, simulado: Boolean(demo) }), {
-    perguntas: [
-      pergunta('Por que o carro veio?', QUEIXAS, () => caso.queixas, mudarQueixas, { varias: true, apoio: 'pode marcar mais de um' }),
-      cambio,
-      pergunta('Combustível na hora da leitura', COMBUSTIVEIS, () => caso.combustivel, mudarCombustivel),
-      gas,
-      pergunta('Ano do carro', ANOS, () => caso.ano, mudar('ano'), { apoio: anoLido && `a central diz ${anoLido}; toque em outro se estiver errado` }),
-    ],
+  $('envio-perguntas').onclick = ajustar; // chega aqui depois do toque na resposta
+  const versao = pergunta('Qual leitura mandar?', PARA_QUEM, () => PARA_QUEM[Number(simples)], (v) => {
+    if (v) simples = v === PARA_QUEM[1];
+    ajustar();
+    $('envio-dobra').open = simples || $('envio-perguntas').hidden;
+  });
+  abrirEnvio(`Mandar a leitura ${numero(caso.n)}`, () => (simples ? textoParaODono(r, caso, { simulado }) : textoDaLeitura(r, caso, { log, aparelho: ap, simulado })), {
+    versao: [versao],
+    perguntas,
+    depois: `No WhatsApp, escreva embaixo: ${emFrase([!r.carro?.modelo && 'modelo', !r.carro?.ano && 'ano', 'motor', 'o que você testaria primeiro'].filter(Boolean))}.`,
     aoMandar: () => {
+      if (simples) return; // a contagem do teste é de leituras que voltam para conferência
       casos.mudar(caso.n, { enviada: true });
       $('bt-mandar').textContent = 'Mandar de novo';
     },
   });
-  $('envio-depois').textContent = `No WhatsApp, escreva embaixo: ${emFrase(['modelo', ...(anoLido ? [] : ['ano']), 'motor', 'o que você testaria primeiro'])}.`;
+  ajustar();
+  $('envio-dobra').open = $('envio-perguntas').hidden;
 };
 $('bt-mandar-falha').onclick = async () => {
   const { registro, ...f } = falhaAtual;
@@ -487,7 +355,6 @@ $('bt-copiar').onclick = async () => {
 $('bt-ler').onclick = () => ler();
 $('bt-de-novo').onclick = () => ler(pedido);
 $('bt-outra').onclick = () => ler({ antes: atual });
-$('bt-esquentar').onclick = () => ler({ antes: atual, esquentar: true });
 $('bt-trocar').onclick = () => ler({ escolher: true });
 $('bt-falhou-trocar').onclick = () => ler({ ...pedido, escolher: true });
 $('bt-todos').onclick = () => ler({ mostrarTodos: true });

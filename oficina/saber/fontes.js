@@ -49,6 +49,7 @@ export const FONTES = {
   'ds-rotacao': ['DS, sensor de rotação', '', 'https://www.ds.ind.br/media/linhas/info/f3/f4/98/18%20-%20Informativo%20Sensor%20de%20Rota%C3%A7%C3%A3o_web.pdf'],
   'ap-correia': ['AutoPapo', '2024', 'https://autopapo.com.br/noticia/correia-dentada-manutencao-quando-trocar/'],
   'ap-correia-oleo': ['AutoPapo', '2025', 'https://autopapo.com.br/noticia/correia-dentada-banhada-a-oleo/'],
+  'om-correia-oleo': ['O Mecânico', '06/2024', 'https://omecanico.com.br/correias-banhadas-em-oleo-veja-qual-o-oleo-correto-do-onix-ka-e-208/'],
   'ob-vvt': ['Oficina Brasil', '08/2022', 'https://oficinabrasil.com.br/noticia/consultor-ob/usando-do-analisador-de-motor-no-diagnostico-do-sistema-de-comando-de-valvulas-variavel-vvt'],
   'chiptronic': ['Chiptronic na Oficina Brasil', '06/2023', 'https://oficinabrasil.com.br/noticia/tecnicas/o-problema-do-veiculo-e-o-modulo-veja-os-principais-testes-para-um-diagnostico-assertivo'],
   'aa1-testes': ['AA1Car, testes que não completam', '', 'https://www.aa1car.com/library/obd_monitor_not_ready.htm'],

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { FABRICANTES } from '../oficina/chassi.js';
 import { FONTES_DOS_EXAMES } from '../oficina/exames.js';
 import { HIPOTESES } from '../oficina/hipoteses.js';
-import { CODIGOS_DO_CAMBIO, FAMILIAS, NORMAIS, RECALLS_DUALOGIC, SISTEMAS_DE_CAMBIO, falhaDoCambio, recallsDoCarro } from '../oficina/saber/cambio.js';
+import { CODIGOS_DO_CAMBIO, FAMILIAS, NORMAIS, RECALLS_DUALOGIC, SISTEMAS_DE_CAMBIO, falhaDoCambio, recallsDoCarro, sobreOCambio } from '../oficina/saber/cambio.js';
 import { SISTEMAS, sistemaDoCodigo } from '../oficina/saber/causas.js';
 import { FONTES, fonte } from '../oficina/saber/fontes.js';
 import { COM_CUIDADOS, sobreAMarca } from '../oficina/saber/marcas.js';
@@ -17,11 +17,12 @@ import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
 
 const texto = (x) => x.texto ?? x;
 const todosOsAssuntos = COM_CUIDADOS.flatMap((marca) => [null, 'gasolina', 'elétrico', 'híbrido a gasolina'].flatMap((combustivel) => [2014, 2017].flatMap((ano) => sobreAMarca({ marca, modelo: 'Strada (2020 em diante)', ano, combustivel }).assuntos)));
+const guiasDoCambio = [{ marca: 'Volkswagen', modelo: 'Gol' }, { marca: 'Volkswagen', modelo: 'up!' }, { marca: 'Fiat', modelo: 'Linea' }].flatMap((carro) => sobreOCambio(carro).assuntos);
 
 test('toda fonte citada existe, com nome, data e endereço, e toda fonte da lista é usada', () => {
   const citadas = new Set([
     ...Object.values(SISTEMAS).flatMap((s) => s.fontes), ...Object.values(FAMILIAS).flatMap((f) => f.fontes), ...Object.values(SISTEMAS_DE_CAMBIO).flatMap((s) => s.fontes),
-    ...RECALLS_DUALOGIC.map((r) => r.fonte), ...todosOsAssuntos.flatMap((a) => a.fontes), ...Object.values(SEM_ALERTA).flatMap((q) => q.fontes), ...HIPOTESES.flatMap((h) => h.fontes ?? []), ...FONTES_DOS_EXAMES,
+    ...RECALLS_DUALOGIC.map((r) => r.fonte), ...[...todosOsAssuntos, ...guiasDoCambio].flatMap((a) => a.fontes), ...Object.values(SEM_ALERTA).flatMap((q) => q.fontes), ...HIPOTESES.flatMap((h) => h.fontes ?? []), ...FONTES_DOS_EXAMES,
   ]);
   for (const id of citadas) {
     const f = fonte(id);
@@ -53,7 +54,7 @@ test('toda causa aponta para um sistema que existe, com teste e motivo', () => {
 });
 
 test('texto simples: sem travessão, sem seta e sem palavra em inglês que tem nome em português', () => {
-  const tudo = JSON.stringify([SISTEMAS, FAMILIAS, NORMAIS, SEM_ALERTA, todosOsAssuntos, HIPOTESES.map((h) => [h.porque, typeof h.teste === 'string' ? h.teste : ''])]);
+  const tudo = JSON.stringify([SISTEMAS, FAMILIAS, NORMAIS, SEM_ALERTA, todosOsAssuntos, guiasDoCambio, HIPOTESES.map((h) => [h.porque, typeof h.teste === 'string' ? h.teste : ''])]);
   assert.doesNotMatch(tudo, /—|→|\b(feedback|check engine|fuel|trim|spark|coil)\b/i);
 });
 
@@ -156,6 +157,23 @@ test('sobre o carro: elétrico e híbrido só aparecem para quem é, e marca sem
   assert.match(titulos({ marca: 'Peugeot ou Citroën' }), /Peugeot: .*Citroën: /);
   assert.equal(sobreAMarca({ marca: 'Kia' }).ausente, true);
   assert.deepEqual(sobreAMarca({ marca: null }), { nomes: [], assuntos: [], ausente: false });
+});
+
+test('cuidado com ano: só para o ano que a fonte diz; sem o ano do carro, aparece', () => {
+  const correia = (marca, ano) => sobreAMarca({ marca, ano }).assuntos.some((a) => /banhada a óleo/.test(a.titulo));
+  for (const [marca, ...anos] of [['Chevrolet', 2013, 2020, 2024], ['Ford', 2014, 2015, 2021], ['Peugeot', 2015, 2016, 2020]]) assert.deepEqual(anos.map((ano) => correia(marca, ano)), [false, true, true], marca);
+  assert.equal(correia('Peugeot', 2021), false);
+  assert.equal(correia('Chevrolet', null), true);
+});
+
+test('guia do câmbio: só para quem pode ter um, e o nome diz se a página já sabe', () => {
+  const titulo = (marca, modelo, lido) => sobreOCambio({ marca, modelo }, lido)?.titulo ?? null;
+  assert.equal(titulo('Volkswagen', 'Voyage', true), 'Guia do câmbio I\u2011Motion (ASG)');
+  assert.match(titulo('Volkswagen', null, false), /^Guia do câmbio I\u2011Motion \(ASG\), se este carro tem$/);
+  assert.notEqual(titulo('Volkswagen', 'up!', true), titulo('Volkswagen', 'Voyage', true)); // o do up! é elétrico, outro câmbio
+  assert.match(titulo('Fiat', 'Linea', true), /Dualogic/);
+  assert.deepEqual([titulo('Fiat', 'Toro'), titulo('Chevrolet', 'Agile'), titulo(null, null)], [null, null, null]);
+  for (const a of guiasDoCambio) assert.ok(a.titulo && a.linhas.length && a.linhas.every(Boolean) && a.fontes.length, a.titulo);
 });
 
 // Um carro de verdade para cada regra de modelo. Vem de editais públicos de 2021 a 2026: os 8 primeiros caracteres do chassi (código do modelo,

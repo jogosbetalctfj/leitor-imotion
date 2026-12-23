@@ -63,7 +63,7 @@ export function situacao(r, caso = {}) {
   const resp = caso.respostas ?? {};
   return {
     r, v, codigos, tem, diesel, hibrido, eletrico: r.combustivel === 'elétrico', ligado, quente, agua,
-    volts: r.adaptador?.tensao ?? null,
+    volts: r.adaptador?.tensao ?? v(0x42), // adaptador que não mede: vale a tensão que a central informa
     voltsCentral: v(0x42),
     minutos: v(0x1f) ?? 0,
     espera: r.espera ?? null,
@@ -92,6 +92,7 @@ export function situacao(r, caso = {}) {
 }
 
 // ---------- os exames: cada um devolve null quando o carro não informou ----------
+// regua: onde o valor caiu, para a tela desenhar. min e max são as pontas do desenho; de e ate, a faixa normal.
 const EXAMES = {
   tensao(s) {
     const lidas = [s.volts, s.voltsCentral].filter((v) => v !== null);
@@ -99,7 +100,8 @@ const EXAMES = {
     // Adaptador barato erra por décimos: quando a central também diz a tensão, só há alerta se as duas concordam.
     const baixa = Math.max(...lidas);
     const alta = Math.min(...lidas);
-    const e = (tom, estado, frase, normal) => ({ nome: 'Bateria e alternador', valor: `${volts(lidas[0])} com ${s.ligado ? 'o motor ligado' : 'a chave ligada'}`, tom, estado, frase, normal });
+    const regua = s.ligado ? { valor: lidas[0], min: 11, max: 16, de: 13.2, ate: 15, un: 'V', casas: 1 } : { valor: lidas[0], min: 10, max: 14, de: 12, ate: 13, un: 'V', casas: 1 };
+    const e = (tom, estado, frase, normal) => ({ nome: 'Bateria e alternador', valor: `${volts(lidas[0])} com ${s.ligado ? 'o motor ligado' : 'a chave ligada'}`, tom, estado, frase, normal, regua });
     if (alta > 15.2) return e('defeito', 'carga alta', 'Carga alta demais: cozinha a bateria e queima lâmpada e módulo.', 'até 15 V');
     if (s.ligado) {
       const normal = 'de 13,2 a 15 V com o motor ligado';
@@ -115,7 +117,8 @@ const EXAMES = {
 
   agua(s) {
     if (s.agua === null) return null;
-    const e = (tom, estado, frase, normal = 'de 80 a 107°C com o motor quente') => ({ nome: 'Temperatura do motor', valor: `${num(s.agua)}°C`.replace('-', '−'), tom, estado, frase, normal });
+    const regua = s.ligado && s.agua > -40 && s.agua < 140 ? { valor: s.agua, min: 20, max: 130, de: 80, ate: 107, un: '°C' } : null;
+    const e = (tom, estado, frase, normal = 'de 80 a 107°C com o motor quente') => ({ nome: 'Temperatura do motor', valor: `${num(s.agua)}°C`.replace('-', '−'), tom, estado, frase, normal, regua });
     if (s.agua <= -40) return e('defeito', 'sensor aberto', 'Não é frio: −40°C aparece quando o sensor ou o fio dele está aberto.');
     if (s.agua >= 140) return e('defeito', 'sensor em curto', 'Quente demais para ser verdade: sensor ou fio em curto.');
     if (s.ligado && s.agua >= 115) return e('defeito', 'ferveu', 'Motor esquentando demais. Desligue e deixe esfriar.');
@@ -137,8 +140,8 @@ const EXAMES = {
 
   mistura(s) {
     if (s.diesel || !s.temAjuste) return null;
-    const e = (tom, estado, frase, valorDele) => ({ nome: 'Mistura de ar e combustível', valor: valorDele ?? `correção de ${comSinal(s.ajuste)}%`, tom, estado, frase, normal: 'correção de até 10%' });
-    if (s.ajuste === null) return e('neutro', 'sem julgar', 'Só se julga com o motor ligado, quente e a sonda trabalhando.', 'sem julgar');
+    const e = (tom, estado, frase, valorDele) => ({ nome: 'Mistura de ar e combustível', valor: valorDele ?? `correção de ${comSinal(s.ajuste)}%`, tom, estado, frase, normal: 'correção de até 10%', regua: s.ajuste === null ? null : { valor: s.ajuste, min: -30, max: 30, de: -10, ate: 10, un: '%', sinal: true } });
+    if (s.ajuste === null) return e('neutro', 'sem julgar', 'Só se julga com o motor ligado, quente e a sonda trabalhando.', 'ainda não dá');
     const lado = s.ajuste > 0 ? 'pobre' : 'rica';
     const oQueFaz = s.ajuste > 0 ? 'põe combustível a mais' : 'tira combustível';
     if (Math.abs(s.ajuste) > 20) return e('defeito', lado, `Mistura ${lado}: a central ${oQueFaz} e está no limite do que consegue corrigir.`);
@@ -157,12 +160,13 @@ const EXAMES = {
     }
     if (s.mapNaLenta === null) return null;
     const normal = 'de 30 a 45 kPa na marcha lenta';
-    return map > 45 ? e('atencao', 'alto', 'Acima do comum na marcha lenta. Ar ligado sobe um pouco, e há motor sem borboleta que trabalha assim.', normal) : e('bom', 'normal', 'O motor puxa bem o ar.', normal);
+    const regua = { valor: map, min: 20, max: 100, de: 30, ate: 45, un: 'kPa' };
+    return { ...(map > 45 ? e('atencao', 'alto', 'Acima do comum na marcha lenta. Ar ligado sobe um pouco, e há motor sem borboleta que trabalha assim.', normal) : e('bom', 'normal', 'O motor puxa bem o ar.', normal)), regua };
   },
 
   lenta(s) {
     if (s.lentaQuente === null) return null;
-    const e = (tom, estado, frase) => ({ nome: 'Marcha lenta', valor: `${num(s.lentaQuente)} rpm`, tom, estado, frase, normal: 'de 600 a 1.000 rpm, firme' });
+    const e = (tom, estado, frase) => ({ nome: 'Marcha lenta', valor: `${num(s.lentaQuente)} rpm`, tom, estado, frase, normal: 'de 600 a 1.000 rpm, firme', regua: { valor: s.lentaQuente, min: 400, max: 1600, de: 600, ate: 1000, un: 'rpm' } });
     if (s.oscila > 150) return e('atencao', 'oscila', `Oscila: variou ${num(s.oscila)} rpm em poucos segundos.`);
     if (s.lentaQuente > 1000) return e('atencao', 'alta', 'Alta para um motor quente e parado.');
     if (s.lentaQuente < 600) return e('atencao', 'baixa', 'Baixa: perto de apagar.');
@@ -171,7 +175,7 @@ const EXAMES = {
 
   queima(s) {
     if (!s.contas.length) return null;
-    const e = (tom, estado, valorDele, frase) => ({ nome: 'Queima em cada cilindro', valor: valorDele, tom, estado, frase, normal: 'quase nenhuma falha' });
+    const e = (tom, estado, valorDele, frase) => ({ nome: 'Queima em cada cilindro', valor: valorDele, tom, estado, frase, normal: 'quase nenhuma falha', contas: [...s.contas].sort((a, b) => a.cilindro - b.cilindro) });
     const [pior] = s.contas;
     if (pior.n < 20) return e('bom', 'normal', `${plural(s.contas.length, 'cilindro', 'cilindros')} em ordem`, 'O carro conta as queimas que falham: quase nenhuma.');
     if (s.contagem) return e('atencao', 'um cilindro', `cilindro ${pior.cilindro}: ${num(pior.n)} falhas`, 'O carro conta as queimas que falham: um cilindro se destaca.');
@@ -211,7 +215,7 @@ const EXAMES = {
   cambio(s) {
     if (s.r.cambio?.estado !== 'lido') return null;
     const { pressao, temperatura, tensao } = s.cambio.valores;
-    const e = (tom, estado, frase, valorDele = `${num(pressao)} bar`) => ({ nome: 'Câmbio I\u2011Motion', valor: valorDele, tom, estado, frase, normal: 'de 38 a 55 bar no óleo do robô' });
+    const e = (tom, estado, frase, valorDele = `${num(pressao)} bar`) => ({ nome: 'Câmbio I\u2011Motion', valor: valorDele, tom, estado, frase, normal: 'de 38 a 55 bar no óleo do robô', regua: valorDele.endsWith('bar') ? { valor: pressao, min: 0, max: 70, de: 38, ate: 55, un: 'bar' } : null });
     if (tensao < 10.5) return e('atencao', 'tensão baixa', 'Chega pouca tensão ao módulo do câmbio.', volts(tensao));
     if (temperatura > 100) return e('atencao', 'quente', 'Quente: espere esfriar antes de julgar.', `${num(temperatura)}°C`);
     if (pressao === undefined) return e('neutro', 'respondeu', 'O módulo do câmbio respondeu.', 'respondeu');
@@ -239,22 +243,21 @@ export function examinar(s) {
 const JA_DITO = { tensao: /^P056[0-3]/, agua: /^P01(1[5-9]|2[568])|^P0217/, ar: /^P011[0-4]/, mistura: /^P017[0-5]|^P2(17[7-9]|180|18[7-9]|19[0-4])/, cambio: /^P09(3|4)|^P2(712|901)/ };
 
 // O que o carro acusou. Cada item: { id, tipo, … }. id = o código da falha ou o nome do exame em vermelho.
+// sistema: 'imotion', 'sq100' ou 'dualogic', quando a falha é do câmbio automatizado.
 export function acharAlertas(s, exames = examinar(s)) {
-  const doCambio = (s.cambio?.sistema === 'dualogic' ? [] : s.cambio?.falhas ?? []).map((f) => ({ id: f.codigo, tipo: 'cambio', codigo: f.codigo, situacao: f.situacao }));
-  const lista = [
-    ...s.r.falhas.map((f) => ({ id: f.codigo, tipo: 'falha', codigo: f.codigo, modulo: f.modulo, tipos: f.tipos })),
-    ...doCambio,
-  ];
+  const { sistema, falhas: noCambio = [] } = s.cambio ?? {};
+  const doDualogic = (codigo) => (sistema === 'dualogic' && noCambio.some((f) => f.codigo === codigo) ? sistema : null);
+  const lista = s.r.falhas.map((f) => ({ id: f.codigo, tipo: 'falha', codigo: f.codigo, modulo: f.modulo, tipos: f.tipos, sistema: doDualogic(f.codigo) }));
+  if (sistema !== 'dualogic') lista.push(...noCambio.map((f) => ({ id: f.codigo, tipo: 'cambio', codigo: f.codigo, situacao: f.situacao, sistema })));
   const acusou = (id) => lista.some((a) => JA_DITO[id]?.test(a.codigo));
   lista.push(...exames.filter((e) => e.tom === 'defeito' && !acusou(e.id)).map((e) => ({ id: e.id, tipo: 'medida', titulo: `${e.nome}: ${e.valor}`, frase: e.frase })));
   if (s.r.luz && !s.r.falhas.length) lista.push({ id: 'luz', tipo: 'luz', titulo: 'Luz da injeção acesa', frase: 'O carro acendeu a luz, mas não deu o código. Leia de novo.' });
   return lista.filter((a, i) => lista.findIndex((b) => b.id === a.id) === i);
 }
 
-// Resumo em uma palavra, para a tela e para a lista de leituras.
-export function veredito(r) {
+// Resumo em uma palavra, para a tela e para a lista de leituras. alertas: os que já foram achados, se já foram.
+export function veredito(r, caso = {}, alertas = acharAlertas(situacao(r, caso))) {
   if (!r.ok) return 'parou';
-  const alertas = acharAlertas(situacao(r));
   if (alertas.some((a) => a.tipo === 'cambio' || a.tipo === 'medida' || a.tipos?.some((t) => t !== 'pendente'))) return 'falha';
   if (r.listas.confirmada !== 'lida') return 'incompleta'; // vem antes da luz acesa: sem a lista, o que fazer é ler de novo
   if (alertas.some((a) => a.tipo === 'luz')) return 'falha';

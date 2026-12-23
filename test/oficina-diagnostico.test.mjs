@@ -207,6 +207,26 @@ test('a resposta muda a causa na hora', () => {
   assert.equal(primeira(leitura({ falhas: ['P0420'] }), { respostas: { depoisDeAbastecer: 'Sim' } }).id, 'purga');
 });
 
+test('alerta do câmbio automatizado diz de qual câmbio é; o do motor, não', async () => {
+  const sistemas = async (nome) => Object.fromEntries(diagnosticar(await doCarro(nome)).alertas.map((a) => [a.id, a.sistema ?? null]));
+  assert.deepEqual(new Set(Object.values(await sistemas('imotion'))), new Set(['imotion']));
+  assert.ok(Object.values(await sistemas('dualogic')).includes('dualogic'));
+  assert.deepEqual(new Set(Object.values(await sistemas('falhando'))), new Set([null]));
+});
+
+test('"não gaste à toa" é da causa: vale o texto dela, e o do sistema só quando serve', () => {
+  assert.match(primeira(leitura({ falhas: ['P0496'] })).naoGaste, /^Não troque o catalisador antes de testar esta válvula/);
+  assert.equal(primeira(leitura({ falhas: ['P0128'], sensores: { 0x05: 72 } })).naoGaste, null);
+  assert.match(primeira(leitura({ falhas: ['P0303'] })).naoGaste, /quatro bobinas/);
+});
+
+test('adaptador que não mede a tensão: vale a que a central informa, e sem nenhuma o resto do diagnóstico continua', () => {
+  const semMedida = { adaptador: { versao: 'ELM327 v1.5', tensao: null } };
+  assert.equal(primeira(leitura({ ...semMedida, sensores: { 0x42: 11.4 } })).id, 'alternador');
+  assert.equal(primeira(leitura({ ...semMedida, falhas: ['P0303'], sensores: { 0x42: 14 } })).id, 'um-cilindro');
+  assert.equal(primeira(leitura({ ...semMedida, falhas: ['P0303'], sensores: { 0x42: null } })).id, 'um-cilindro');
+});
+
 // ---------- leituras guardadas no celular por versões antigas ----------
 test('leitura guardada pela versão anterior, sem os campos novos, ainda abre', () => {
   const r = leitura({ falhas: ['P0303'] });

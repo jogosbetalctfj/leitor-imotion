@@ -136,6 +136,24 @@ export const FAMILIAS = {
   },
 };
 
+// O guia do câmbio automatizado, que abre na ficha do carro: como funciona, o que é normal e como fazer durar.
+// → { titulo, assuntos: [{ titulo, linhas, fontes }] } ou null. lido: o módulo respondeu, então o carro tem mesmo.
+const COMO_FUNCIONA = ['É um câmbio manual com um robô que pisa na embreagem e troca a marcha por você.', 'Uma bomba elétrica faz pressão no óleo, válvulas empurram as peças e sensores contam onde cada uma parou.'];
+export function sobreOCambio({ marca, modelo } = {}, lido = false) {
+  const id = marca === 'Volkswagen' ? (/up!/.test(modelo ?? '') ? 'sq100' : 'imotion') : marca === 'Fiat' && (!modelo || MODELOS_DUALOGIC.test(modelo)) ? 'dualogic' : null;
+  if (!id) return null;
+  const s = SISTEMAS_DE_CAMBIO[id];
+  const { uso, marchas, alimentacao, pressao, embreagem } = FAMILIAS;
+  return {
+    titulo: lido ? `Guia do câmbio ${s.nome}` : `Guia do câmbio ${s.nome}, se este carro tem`,
+    assuntos: [
+      { titulo: 'Como funciona', linhas: s.aviso ? [COMO_FUNCIONA[0], s.aviso] : COMO_FUNCIONA, fontes: s.fontes },
+      ...(NORMAIS[id] ? [{ titulo: 'O que é normal', linhas: NORMAIS[id], fontes: ['cab-dualogic', 'om-automatizados', 'om-fluido'] }] : []),
+      { titulo: 'Para durar mais', linhas: [...uso.evita, marchas.evita[0], ...alimentacao.evita, ...(s.aviso ? [] : pressao.evita), embreagem.evita[1]], fontes: ['cb-uso', 'om-dualogic', 'cab-dualogic', 'om-fluido'] },
+    ],
+  };
+}
+
 // O que cada falha quer dizer. [o que o módulo viu, o que o carro faz, família]
 // Vem da tabela do Dualogic e do GSR (O Mecânico, 26/03/2025). No I-Motion, do mesmo fabricante e com a mesma ideia, vale como conclusão nossa,
 // menos onde há dado do Voyage do teste ou da apostila da Volkswagen (coluna `imotion`).

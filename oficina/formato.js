@@ -21,4 +21,4 @@ export const emFrase = (lista) => (lista.length > 1 ? `${lista.slice(0, -1).join
 
 export const plural = (n, um, varios) => `${num(n)} ${n === 1 ? um : varios}`;
 export const maiuscula = (t) => t[0].toUpperCase() + t.slice(1);
-export const minuscula = (t) => t[0].toLowerCase() + t.slice(1);
+export const minuscula = (t) => (/^[A-ZÀ-Ý]{2}|^[A-Z]\u2011/.test(t) ? t : t[0].toLowerCase() + t.slice(1)); // sigla fica como está: "EGR carbonizada"

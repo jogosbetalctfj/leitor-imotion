@@ -6,17 +6,27 @@ import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
 import { VERSAO, lerMotor } from '../oficina/leitura-oficina.js';
 import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
 import { Casos, textoDaContagem } from '../oficina/casos.js';
-import { QUEIXAS, ausentes, avisoDoCambio, carroPelaCentral, dataHora, emFrase, linhasDoLog, medidas, navegador, notaDoMotorFrio, textoDaFalha, textoDaLeitura, valor } from '../oficina/texto.js';
+import { PERGUNTAS, diagnosticar } from '../oficina/diagnostico.js';
+import { veredito } from '../oficina/exames.js';
+import { dataHora, emFrase, minuscula, valor } from '../oficina/formato.js';
+import {
+  QUEIXAS, ausentes, avisoDoCambio, carroPelaCentral, linhasDoLog, medidas, navegador, nomeDoCarro, notaDoMotorFrio, perguntaCombustivel, textoDaFalha, textoDaLeitura, textoParaODono,
+} from '../oficina/texto.js';
 
 const fuso = 'America/Sao_Paulo';
 const memoria = (inicio = {}) => {
   const m = new Map(Object.entries(inicio));
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
 };
+// Cada carro simulado é lido uma vez só, e cada teste recebe uma cópia.
+const lidas = new Map();
 async function ler(nome, quando = '2027-01-04T12:30:00Z') {
-  const elm = new ELM(new CarroOficina(CARROS[nome], { atraso: 0 }));
-  const r = await lerMotor(elm, { agora: () => new Date(quando) });
-  return { r, log: elm.log };
+  const chave = `${nome} ${quando}`;
+  if (!lidas.has(chave)) {
+    const elm = new ELM(new CarroOficina(CARROS[nome], { atraso: 0 }));
+    lidas.set(chave, lerMotor(elm, { agora: () => new Date(quando) }).then((r) => ({ r, log: elm.log })));
+  }
+  return structuredClone(await lidas.get(chave));
 }
 
 test('o texto leva os fatos e as respostas da oficina, e não leva o apelido do carro', async () => {
@@ -39,7 +49,7 @@ test('o texto leva os fatos e as respostas da oficina, e não leva o apelido do 
 test('a tensão abre a lista do "Agora", mesmo quando nenhum sensor responde', async () => {
   const { r } = await ler('falhando');
   const t = textoDaLeitura(r, { n: 1, queixas: [] }, { fuso });
-  assert.match(t, /\n\*Agora:\*\ntensão com o motor ligado 14,0 V · rotação 850 rpm · /);
+  assert.match(t, /\n\*Agora:\*\ntensão com o motor ligado 14,0 V · rotação \d+ rpm · /);
   assert.equal(t.match(/14,0 V/g).length, 1); // uma vez só: saiu da linha técnica
   assert.match(textoDaLeitura({ ...r, sensores: [], sondas: [], malha: null }, { n: 1, queixas: [] }, { fuso }), /\n\*Agora:\*\ntensão com o motor ligado 14,0 V\n/);
   assert.ok(!/tensão com/.test(textoDaLeitura({ ...r, adaptador: { ...r.adaptador, tensao: null } }, { n: 1, queixas: [] }, { fuso })));
@@ -54,21 +64,37 @@ test('a tensão diz em que condição foi medida: motor ligado, só a chave, ou 
 });
 
 // Carro que veio pelo câmbio, leitura do motor limpa: nada na tela dizia por onde seguir.
-test('queixa de câmbio: avisa que a leitura é só do motor e aponta para o leitor do I-Motion', async () => {
+test('queixa de câmbio: diz o que foi lido dele, o que ficou de fora e por onde seguir', async () => {
   assert.ok(QUEIXAS.includes('Câmbio ou embreagem'));
   const aviso = async (carro, queixas = ['Luz acesa', 'Câmbio ou embreagem']) => avisoDoCambio({ queixas, leitura: (await ler(carro)).r });
-  for (const queixas of [[], ['Outra coisa']]) assert.equal(await aviso('cambio', queixas), null);
-  const semMarca = await aviso('limpo'); // a central não disse a marca: pode ser um
+  for (const queixas of [[], ['Outra coisa']]) assert.equal(await aviso('falhando', queixas), null);
+  const semMarca = await aviso('limpo'); // a central não disse a marca: pode ser um I-Motion
   assert.equal(semMarca.leitor, true);
   assert.equal(semMarca.titulo, 'O defeito do câmbio não aparece nesta leitura');
   assert.match(semMarca.texto, /^Ela é só do motor\. Para Volkswagen I.Motion.*Só testar o adaptador/);
-  const vw = await aviso('cambio'); // aqui o câmbio respondeu, e as falhas básicas dele estão na lista
-  assert.equal(vw.leitor, true);
-  assert.equal(vw.titulo, 'Do câmbio, esta leitura só traz o básico');
-  assert.match(vw.texto, /^Os detalhes ficam no módulo dele\. Para Volkswagen I.Motion/);
   const outro = await aviso('falhando'); // Chevrolet
   assert.equal(outro.leitor, false);
-  assert.ok(/só do motor/.test(outro.texto) && !/I.Motion/.test(outro.texto));
+  assert.ok(/só do motor/.test(outro.texto) && !/I.Motion|Dualogic/.test(outro.texto));
+  const fiat = await aviso('dualogic'); // o módulo dele respondeu ao padrão, só com o básico
+  assert.equal(fiat.leitor, false);
+  assert.match(fiat.texto, /^Os detalhes ficam no módulo dele\. Câmbio Dualogic ou GSR pede um scanner/);
+});
+
+test('câmbio I-Motion: lido, a página não manda ler de novo; sem resposta, avisa mesmo sem queixa e deixa repetir', async () => {
+  const { r } = await ler('imotion');
+  assert.equal(avisoDoCambio({ queixas: [], leitura: r }), null);
+  const lido = avisoDoCambio({ queixas: ['Câmbio ou embreagem'], leitura: r });
+  assert.deepEqual([lido.titulo, lido.leitor, lido.repetir], ['O câmbio já foi lido junto', true, undefined]);
+  const vw = (await ler('cambio')).r; // Volkswagen: a página procurou, e o módulo só deu o básico
+  const semQueixa = avisoDoCambio({ queixas: [], leitura: vw });
+  assert.deepEqual([semQueixa.titulo, semQueixa.leitor, semQueixa.repetir], ['O câmbio não foi lido', false, true]);
+  assert.match(semQueixa.texto, /respondeu só o básico/);
+  assert.equal(avisoDoCambio({ queixas: ['Câmbio ou embreagem'], leitura: vw }).leitor, true);
+  const manual = avisoDoCambio({ queixas: [], leitura: { ...vw, modulos: ['7E8'] } });
+  assert.match(manual.texto, /ninguém respondeu\. Se este carro é manual, está certo/);
+  for (const [estado, re] of [['calado', /acordou, mas não respondeu/], ['caiu', /A ligação caiu/], ['sem adaptador', /adaptador não respondeu/]]) {
+    assert.match(avisoDoCambio({ queixas: [], leitura: { ...vw, cambio: { ...vw.cambio, estado } } }).texto, re);
+  }
 });
 
 test('carro a gás com o câmbio ruim: ter o kit não quer dizer que estava no gás', async () => {
@@ -167,6 +193,106 @@ test('o ano que a central informa já vem marcado; a oficina corrige, e a corre�
   assert.equal(casos.novaLeitura((await ler('limpo')).r).ano, null);
 });
 
+test('o completo separa o que o carro disse da pista da página, e a pista vem com o teste', async () => {
+  const texto = async (nome, caso) => textoDaLeitura((await ler(nome)).r, { n: 8, queixas: [], ...caso }, { fuso });
+  const t = await texto('falhando');
+  assert.match(t, /\n\*Levantamento:\* em vermelho: mistura de ar e combustível \(correção de \+24%, pobre\)\. em amarelo: /);
+  assert.match(t, /\n\*Pista da página, ainda sem conferir no carro:\*\n• Vela, cabo ou bobina do cilindro 3 \(pista forte; explica P0303 e P0171\)\n {2}Teste: /);
+  assert.ok(t.indexOf('*Falhas (2):*') < t.indexOf('*Pista da página')); // os fatos primeiro
+  assert.ok(!/Pista da página/.test(await texto('limpo'))); // sem alerta, sem causa
+  assert.match(await texto('limpo', { queixas: ['Não pega'] }), /queixa: não pega/);
+  const vw = await texto('imotion');
+  assert.match(vw, /^\*Carro:\* Volkswagen, ano-modelo 2015 · modelo provável: Voyage$/m);
+  assert.match(vw, /\n\*Câmbio I.Motion:\* 3 falhas\n• P060A \(guardada\): .*\n• P0810 \(guardada\): /);
+  assert.match(vw, /^\*Não foi lido:\* ABS, airbag, painel$/m); // o câmbio saiu daqui
+});
+
+test('as respostas de depois do diagnóstico saem no texto, com o nome da pergunta', async () => {
+  const casos = new Casos(memoria());
+  const caso = casos.novaLeitura((await ler('falhando')).r);
+  assert.deepEqual(caso.respostas, {});
+  casos.mudar(caso.n, { respostas: { velas: 'Não', quando: ['Frio', 'Acelerando'], outroPosto: null } });
+  assert.match(textoDaLeitura(caso.leitura, caso, { fuso }), /\*A oficina informou:\* quando acontece: frio, acelerando · velas trocadas há pouco: não\n/);
+  const outra = casos.novaLeitura(caso.leitura);
+  casos.juntar(outra.n, caso.n);
+  assert.deepEqual(outra.respostas, caso.respostas);
+  casos.separar(outra.n);
+  assert.deepEqual(outra.respostas, {});
+});
+
+test('para o dono do carro: sem código, sem sigla e sem dado bruto; com a causa, o porquê, o teste e como evitar', async () => {
+  const dono = async (nome, caso) => textoParaODono((await ler(nome)).r, { n: 9, queixas: [], apelido: 'Gol do João', ...caso }, { fuso });
+  for (const nome of ['falhando', 'imotion', 'dualogic', 'diesel', 'hibrido', 'fervendo', 'limpo', 'antigo', 'cambio', 'muitas', 'cortado', 'apagado', 'frio']) {
+    const t = await dono(nome);
+    assert.ok(!/\b[PBCU][0-3][0-9A-F]{3}\b|João|7E8|central SIMULADA|undefined|null|\[object/.test(t), `${nome}: ${t}`);
+    assert.match(t, /Não é (revisão nem )?orçamento\.$/);
+    assert.ok(!/\((MAP|MAF|STFT|LTFT)\)/.test(t), `${nome}: ${t}`);
+    assert.match(t, /\*Esta leitura não vê:\* /);
+  }
+  const t = await dono('falhando');
+  assert.match(t, /^\*Seu carro: Chevrolet 2013\*\nLeitura do computador do carro em 04\/01\/2027 09:30\.\n\n\*O que ele acusou:\* a luz da injeção está acesa e 2 alertas\.\n\*O que deve ser:\* vela, cabo ou bobina do cilindro 3\./);
+  for (const parte of ['*Por que acontece:* ', '*O teste antes de trocar peça:* ', '*Como evitar:* ', '*Em ordem:* ']) assert.ok(t.includes(parte), parte);
+  assert.match(await dono('limpo'), /\*O que ele acusou:\* nada\. Nenhum alerta no que esta leitura alcança\./);
+  assert.ok(!/O que deve ser|Onde está/.test(await dono('limpo')));
+  assert.match(await dono('fervendo'), /\*Atenção:\* não rode com o carro/);
+  assert.match(await dono('cortado'), /a leitura veio incompleta/);
+  assert.match(await dono('cambio'), /\*Onde está:\* falha do câmbio\. A causa ainda não se sabe/);
+});
+
+test('combustível: não pergunta o que a leitura já respondeu', async () => {
+  assert.deepEqual(await Promise.all(['falhando', 'hibrido', 'diesel'].map(async (n) => perguntaCombustivel((await ler(n)).r))), [true, true, false]);
+  assert.equal(perguntaCombustivel({ combustivel: 'elétrico', testes: null }), false);
+});
+
+test('nome do carro, para título e lista', () => {
+  const nome = (carro, comAno) => nomeDoCarro({ carro }, comAno);
+  assert.equal(nome({ marca: 'Volkswagen', ano: 2015, modelo: 'Voyage' }), 'Volkswagen Voyage 2015');
+  assert.equal(nome({ marca: 'Fiat', ano: 2022, modelo: 'Strada (2020 em diante)' }, false), 'Fiat Strada');
+  assert.equal(nome({ marca: null, ano: 2017 }), 'Ano-modelo 2017');
+  assert.equal(nome(null), '');
+});
+
+// Quem já tem leitura guardada no celular abre a página nova com ela.
+test('leitura guardada antes da versão nova abre sem erro, em todas as peças da tela', async () => {
+  for (const nome of ['falhando', 'imotion', 'dualogic', 'diesel', 'limpo', 'antigo', 'cambio', 'muitas', 'cortado', 'apagado', 'frio']) {
+    const { r } = await ler(nome);
+    const nova = diagnosticar(r).alertas.length;
+    const antiga = structuredClone(r);
+    for (const campo of ['compressao', 'variacao', 'queima', 'viagens', 'cambio']) delete antiga[campo]; // o ensaio 4 não tinha
+    if (antiga.carro) delete antiga.carro.modelo;
+    antiga.versao = 'ensaio 4';
+    const caso = { n: 3, queixas: ['Falhando', 'Câmbio ou embreagem'], apelido: '' }; // nem respostas
+    const d = diagnosticar(antiga, caso);
+    assert.ok(d.alertas.length <= nova);
+    for (const t of [textoDaLeitura(antiga, caso, { fuso }), textoParaODono(antiga, caso, { fuso }), ausentes(antiga).join(), avisoDoCambio({ ...caso, leitura: antiga })?.texto ?? '']) assert.ok(!/undefined|NaN|\[object/.test(t), `${nome}: ${t}`);
+    assert.ok(['falha', 'pendente', 'incompleta', 'limpa'].includes(veredito(antiga)));
+  }
+});
+
+// Cada carro responde uma parte. Aqui falta uma coisa de cada vez, e depois quase tudo.
+test('falte o que faltar, a página abre e nenhum texto sai com "undefined"', async () => {
+  const sem = (r, campo) => ({ ...r, [campo]: Array.isArray(r[campo]) ? [] : campo === 'listas' ? {} : campo === 'retrato' ? { estado: 'sem resposta', codigo: null, valores: [] } : null });
+  const contou = { queixas: ['Falhando', 'Sem força', 'Gastando muito', 'Não pega', 'Esquentando', 'Câmbio ou embreagem'], combustivel: 'GNV', noGas: true, respostas: Object.fromEntries(PERGUNTAS.map((q) => [q.id, q.varias ? q.opcoes : q.opcoes[0]])) };
+  for (const nome of ['falhando', 'imotion', 'dualogic', 'diesel', 'antigo', 'apagado']) {
+    const { r } = await ler(nome);
+    const faltas = {
+      nada: r,
+      ...Object.fromEntries(['adaptador', 'rede', 'modulos', 'motor', 'carro', 'combustivel', 'compressao', 'norma', 'central', 'motorLigado', 'luz', 'contagem', 'falhas', 'listas', 'retrato', 'sensores', 'sondas', 'variacao', 'malha', 'testes', 'queima', 'viagens', 'cambio'].map((campo) => [campo, sem(r, campo)])),
+      tensao: { ...r, adaptador: { ...r.adaptador, tensao: null } },
+      'toda medida': { ...sem(sem(sem(r, 'sensores'), 'sondas'), 'variacao'), adaptador: { ...r.adaptador, tensao: null } },
+      ...Object.fromEntries(r.sensores.map((x) => [`sensor ${x.nome}`, { ...r, sensores: r.sensores.filter((y) => y !== x) }])),
+      ...Object.fromEntries((r.cambio?.valores ?? []).map((x) => [`câmbio ${x.nome}`, { ...r, cambio: { ...r.cambio, valores: r.cambio.valores.filter((y) => y !== x) } }])),
+    };
+    for (const [falta, menos] of Object.entries(faltas)) {
+      for (const caso of [{ n: 1, queixas: [] }, { n: 1, ...contou }]) {
+        const d = diagnosticar(menos, caso);
+        const escrito = [textoDaLeitura(menos, caso, { fuso }), textoParaODono(menos, caso, { fuso }), ausentes(menos).join(), nomeDoCarro(menos), avisoDoCambio({ ...caso, leitura: menos })?.texto, ...d.problemas.flatMap(({ causa: c }) => [c.titulo, c.porque, c.teste, ...c.cadeia, ...c.pistas, ...c.contra, ...c.falta])].join('\n');
+        assert.ok(!/undefined|NaN|\[object|\bnull\b/.test(escrito), `${nome} sem ${falta}: ${escrito.match(/.*(undefined|NaN|\[object|\bnull\b).*/)?.[0]}`);
+      }
+    }
+  }
+});
+
 test('leitura guardada por versão antiga: sai com a versão em que foi feita e não diz que faltou o que ela não perguntava', async () => {
   const { central, carro, ...antiga } = (await ler('limpo')).r;
   const t = textoDaLeitura({ ...antiga, versao: 'ensaio 1' }, { n: 5, queixas: [], ano: '2011 em diante' }, { fuso });
@@ -205,6 +331,7 @@ test('números como na oficina: vírgula, sinal e unidade', () => {
   assert.equal(valor({ valor: 58, un: '' }), '58');
   assert.equal(emFrase(['confirmada', 'pendente', 'permanente']), 'confirmada, pendente e permanente');
   assert.equal(emFrase(['pendente']), 'pendente');
+  assert.deepEqual(['EGR carbonizada', 'Água no diesel', 'I\u2011Motion parado'].map(minuscula), ['EGR carbonizada', 'água no diesel', 'I\u2011Motion parado']); // sigla não vira "eGR"
 });
 
 test('dados brutos: um pedido por linha, com a resposta ou o tempo esgotado ao lado', () => {

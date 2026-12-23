@@ -1,8 +1,9 @@
-// O que cada marca pede de cuidado: câmbio, revisão, garantia e o que já se sabe dela. Abre no resultado, em "Sobre este carro".
+// O que cada marca pede de cuidado: câmbio, revisão, garantia e o que já se sabe dela. Abre na ficha do carro, em "Cuidados".
 // Só entra o que está em fonte aberta. Marca sem informação aparece como AUSENTE, e o manual do carro sempre manda mais que isto.
 import { recallsDoCarro } from './cambio.js';
 
 // Um assunto: título, linhas e fontes. `so`: 'eletrico', 'hibrido' ou uma expressão para o modelo; sem ele, vale para a marca inteira.
+// `desde` e `ate`: anos-modelo, quando a fonte diz.
 const MARCAS = {
   Audi: [{ titulo: 'Câmbio automático', linhas: ['S tronic: fluido a cada 60 mil km ou 3 anos.'], fontes: ['ap-fluido'] }],
   BMW: [{ titulo: 'Câmbio automático', linhas: ['A marca não prevê troca do fluido. Acima de 120 mil km e com sintoma, vale avaliar.'], fontes: ['ap-fluido'] }],
@@ -17,7 +18,7 @@ const MARCAS = {
     { titulo: 'Câmbio automático', linhas: ['CVT do Arrizo 5 e 6: fluido uma vez, aos 40 mil km. Tiggo 2: a cada 40 mil km.'], fontes: ['ap-fluido'] },
   ],
   Chevrolet: [
-    { titulo: 'Correia banhada a óleo (1.0 e 1.2 de 3 cilindros)', linhas: ['A marca fala em 240 mil km ou 15 anos, só com óleo Dexos1 Gen3. Óleo errado faz a correia inchar ou desfiar.'], fontes: ['ap-correia-oleo'] },
+    { titulo: 'Correia banhada a óleo (1.0 e 1.2 de 3 cilindros)', desde: 2020, linhas: ['A marca fala em 240 mil km ou 15 anos, só com óleo Dexos1 Gen3. Óleo errado faz a correia inchar ou desfiar.'], fontes: ['ap-correia-oleo'] },
     { titulo: 'Câmbio automático', linhas: ['Onix: conferir o fluido a cada 10 mil km e, em uso severo, trocar aos 80 mil km.'], fontes: ['ap-fluido'] },
   ],
   Citroën: [
@@ -29,7 +30,7 @@ const MARCAS = {
     { titulo: 'Queixa de donos', so: /Strada \(2020/, linhas: ['Bomba de combustível nos motores 1.0 turbo e 1.3. É relato de dono, não teste de oficina.'], fontes: ['vrum-donos'] },
   ],
   Ford: [
-    { titulo: 'Correia banhada a óleo (3 cilindros)', linhas: ['Troca aos 160 mil km, só com óleo da norma WSS\u2011M2C948\u2011B.'], fontes: ['ap-correia-oleo'] },
+    { titulo: 'Correia banhada a óleo (3 cilindros)', desde: 2015, linhas: ['Troca aos 160 mil km, só com óleo da norma WSS\u2011M2C948\u2011B.'], fontes: ['ap-correia-oleo'] },
     { titulo: 'Câmbio automático', linhas: ['Ranger: conferir o fluido aos 40 mil km; trocar em uso severo. EcoSport: 240 mil km. Edge ST: 120 mil km.'], fontes: ['ap-fluido'] },
   ],
   GAC: [{ titulo: 'Revisão', linhas: ['Aion UT: a cada 12 meses ou 10 mil km. Itens de cada revisão: AUSENTE em fonte aberta.'], fontes: ['gac-revisao'] }],
@@ -39,7 +40,7 @@ const MARCAS = {
   ],
   GWM: [
     { titulo: 'Revisão', linhas: ['Haval, Tank, Poer e Wey: 12 meses ou 12 mil km. Ora: 24 meses ou 24 mil km.', 'Revisão atrasada pode fazer perder a garantia.'], fontes: ['gwm-revisoes'] },
-    { titulo: 'Haval H6 plug\u2011in que perde força', so: 'hibrido', linhas: ['No PHEV34 de 2025, uma válvula termostática errada deixava a bateria esquentar, e o carro cortava a potência na estrada.', 'A marca troca a válvula e atualiza o programa. Pergunte pelo chamado na concessionária.'], fontes: ['haval-chamado'] },
+    { titulo: 'Haval H6 plug\u2011in que perde força', so: 'hibrido', desde: 2025, linhas: ['No PHEV34 de 2025, uma válvula termostática errada deixava a bateria esquentar, e o carro cortava a potência na estrada.', 'A marca troca a válvula e atualiza o programa. Pergunte pelo chamado na concessionária.'], fontes: ['haval-chamado'] },
     { titulo: 'Bateria do Ora 03', so: 'eletrico', linhas: ['Carga completa uma vez por semana. A cada 2 ou 3 meses, uma completa saindo de 20% ou menos.', 'Carga rápida o tempo todo encurta a vida da bateria.'], fontes: ['gwm-ora'] },
   ],
   Honda: [
@@ -65,7 +66,7 @@ const MARCAS = {
     { titulo: 'Garantia', linhas: ['Carro: 7 anos ou 150 mil km. Bateria grande: 8 anos ou 150 mil km.', 'Perde quem deixa parado mais de 15 dias com risco de cair de 30% de carga ou usa carregador incompatível.'], fontes: ['omoda-garantia'] },
   ],
   Peugeot: [
-    { titulo: 'Correia banhada a óleo (1.2 PureTech)', linhas: ['Troca aos 80 mil km, só com óleo da norma PSA B71 2302.'], fontes: ['ap-correia-oleo'] },
+    { titulo: 'Correia banhada a óleo (1.2 PureTech)', desde: 2016, ate: 2020, linhas: ['Troca aos 80 mil km, só com óleo da norma PSA B71 2302.'], fontes: ['ap-correia-oleo', 'om-correia-oleo'] },
     { titulo: 'Câmbio automático', linhas: ['A marca chama o fluido de vitalício.'], fontes: ['ap-fluido'] },
   ],
   Renault: [{ titulo: 'Câmbio automático', linhas: ['Sem troca de fluido prevista pela marca.'], fontes: ['ap-fluido'] }],
@@ -100,7 +101,7 @@ const vale = (so, { modelo, tipo, nome }) => {
 };
 
 // 'elétrico', 'híbrido a gasolina', 'gasolina'… (do carro) → 'eletrico', 'hibrido', 'comum' ou null.
-export const tipoDoCarro = (combustivel) => (!combustivel ? null : /híbrido/.test(combustivel) ? 'hibrido' : combustivel === 'elétrico' ? 'eletrico' : 'comum');
+const tipoDoCarro = (combustivel) => (!combustivel ? null : /híbrido/.test(combustivel) ? 'hibrido' : combustivel === 'elétrico' ? 'eletrico' : 'comum');
 
 // → { nomes, assuntos: [{ titulo, linhas, fontes }], ausente }. A marca pode vir dupla ("Peugeot ou Citroën"): junta as duas.
 export function sobreAMarca({ marca, modelo = null, ano = null, combustivel = null } = {}) {
@@ -109,7 +110,7 @@ export function sobreAMarca({ marca, modelo = null, ano = null, combustivel = nu
   const assuntos = [];
   for (const nome of nomes) {
     for (const a of MARCAS[nome] ?? []) {
-      if (!vale(a.so, { modelo, tipo, nome })) continue;
+      if (!vale(a.so, { modelo, tipo, nome }) || (ano && (ano < (a.desde ?? 0) || ano > (a.ate ?? Infinity)))) continue;
       const titulo = nomes.length > 1 ? `${nome}: ${a.titulo}` : a.titulo + (incerto(tipo, nome) && typeof a.so === 'string' && !/^Híbrido/.test(a.titulo) ? (a.so === 'eletrico' ? ' (elétrico)' : ' (híbrido)') : '');
       assuntos.push({ titulo, linhas: a.linhas, fontes: a.fontes });
     }
