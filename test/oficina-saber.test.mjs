@@ -11,6 +11,9 @@ import { FONTES, fonte } from '../oficina/saber/fontes.js';
 import { COM_CUIDADOS, sobreAMarca } from '../oficina/saber/marcas.js';
 import { modeloDoChassi } from '../oficina/saber/modelos.js';
 import { SEM_ALERTA } from '../oficina/saber/queixas.js';
+import { OUTROS_NOMES } from '../oficina/saber/nomes.js';
+import { diagnosticar } from '../oficina/diagnostico.js';
+import { NOMES, nomeDaFalha } from '../oficina/falhas.js';
 
 const texto = (x) => x.texto ?? x;
 const todosOsAssuntos = COM_CUIDADOS.flatMap((marca) => [null, 'gasolina', 'elétrico', 'híbrido a gasolina'].flatMap((combustivel) => [2014, 2017].flatMap((ano) => sobreAMarca({ marca, modelo: 'Strada (2020 em diante)', ano, combustivel }).assuntos)));
@@ -61,6 +64,69 @@ test('de que sistema é o código', () => {
     P0500: 'velocidade', P0571: 'freio', P0532: 'arCondicionado', P0606: 'modulo', P2463: 'dpf', P203F: 'arla', P0380: 'aquecedoras', P0A80: 'tracao', U0121: 'rede', C0035: 'abs', P0750: null, P1234: null,
   };
   for (const [codigo, sistema] of Object.entries(casos)) assert.equal(sistemaDoCodigo(codigo), sistema, codigo);
+});
+
+const TODOS = [...new Set([...Object.keys(NOMES), ...Object.keys(OUTROS_NOMES)])].sort();
+
+test('nomes dos códigos: mais de 2.000, em português, sem repetir a outra lista e curtos para o celular', () => {
+  assert.ok(TODOS.length > 2000, String(TODOS.length));
+  assert.deepEqual(Object.keys(OUTROS_NOMES).filter((c) => NOMES[c]), []);
+  for (const [codigo, nome] of Object.entries(OUTROS_NOMES)) {
+    assert.match(codigo, /^[PUBC][0-3][0-9A-F]{3}$/);
+    assert.ok(nome.length < 100, `${codigo}: ${nome}`);
+    assert.match(nome, /^[A-ZÁÉÍÓÚÂÊÔÇ]/, `${codigo}: ${nome}`);
+    assert.doesNotMatch(nome, /\b(sensor circuit|low|high|open|heater|control|undefined)\b/i, `${codigo}: ${nome}`);
+    assert.equal(nomeDaFalha(codigo).texto.toLowerCase(), nome.toLowerCase(), codigo);
+  }
+});
+
+// O sistema sai do número do código; o nome sai da norma. Um tem que falar do outro: foi assim que apareceram o piloto automático
+// no lugar do óleo (P0525) e a válvula EGR no lugar do ventilador (P0486).
+const FALA_DE = {
+  bateria: /tensão do sistema|alternador|luz da bateria/i, ignicao: /combustão|bobina/i, pobre: /pobre|ar entrando|entrada de ar|filtro de ar/i, rica: /rica|correção de mistura/i,
+  altaPressao: /pressão|injetora|injeção|combustível/i, combustivel: /combustível|bico|equilíbrio|contribuição|cilindro/i, sonda: /sonda/i, catalisador: /catalisador/i,
+  arrefecimento: /termostática|esquenta|superaquecido|ventilador|água|arrefecimento|quente demais/i, temperatura: /temperatura/i, medidorAr: /MAF|MAP|pressão (do|ou)|coletor/i,
+  borboleta: /borboleta|pedal|marcha lenta/i, rotacao: /rotação|fase|ponto/i, sincronismo: /sincronismo/i, comando: /comando|válvulas de (admissão|escape)|balancim/i, egr: /EGR/, canister: /cânister|tanque|vapor/i,
+  turbo: /turbo|turbina/i, detonacao: /detonação|batendo pino/i, oleo: /óleo/i, velocidade: /velocidade/i, freio: /freio/i, arCondicionado: /ar-condicionado/i,
+  modulo: /central|módulo|relé principal|tensão de referência|atuadores|chassi/i, dpf: /partículas|escapamento/i, arla: /Arla|NOx/, aquecedoras: /aquecedora/i, rede: /rede|comunicação|combina|inválido/i,
+};
+const SO_DE = [
+  [/^sonda lambda|sinal da sonda|aquecedor da sonda/i, ['sonda']], [/\bEGR\b/, ['egr']], [/\bArla\b|sensor de NOx/, ['arla']], [/turbo/i, ['turbo']], [/cânister/i, ['canister']], [/pressão do óleo (?!do câmbio)/i, ['oleo']],
+  [/eletroventilador/i, ['arrefecimento']], [/bobina/i, ['ignicao']], [/vela aquecedora|velas aquecedoras/i, ['aquecedoras']], [/alternador/i, ['bateria']], [/catalisador com eficiência/i, ['catalisador']],
+  [/falha de combustão/i, ['ignicao']], [/detonação/i, ['detonacao']], [/sensor de (rotação|fase)/i, ['rotacao', null]], [/piloto automático/i, [null]], [/ar-condicionado/i, ['arCondicionado', null]],
+];
+
+test('todo código com nome: o sistema dele é o que o nome diz', () => {
+  for (const codigo of TODOS) {
+    const nome = nomeDaFalha(codigo).texto;
+    const sistema = sistemaDoCodigo(codigo);
+    if (FALA_DE[sistema]) assert.match(nome, FALA_DE[sistema], `${codigo} está em "${sistema}"`);
+    if (sistema !== 'rede') for (const [regra, donos] of SO_DE) if (regra.test(nome)) assert.ok(donos.includes(sistema), `${codigo} (${nome}) está em "${sistema}"`);
+  }
+});
+
+const soEsta = (codigo, combustivel) => ({
+  ok: true, carro: null, combustivel, motorLigado: null, luz: true, contagem: 1, falhas: [{ codigo, modulo: '7E8', tipos: ['confirmada'] }], sensores: [], variacao: [],
+  adaptador: { tensao: null }, retrato: null, malha: null, queima: null, viagens: null, cambio: null,
+});
+
+test('cada código sozinho: uma causa só, do sistema dele, e só água fervendo, óleo e correia mandam parar o carro', () => {
+  // Mistura fora do lugar é o efeito; a causa mora no sistema do combustível ou do ar. Queima no diesel é bico.
+  const OUTRO = { pobre: ['combustivel', 'medidorAr'], combustivel: ['altaPressao', 'rica'], ignicao: ['altaPressao', 'combustivel'], medidorAr: ['pobre'] };
+  const param = new Set();
+  for (const combustivel of ['flex', 'diesel']) {
+    for (const codigo of TODOS) {
+      const { problemas } = diagnosticar(soEsta(codigo, combustivel));
+      assert.equal(problemas.length, 1, `${combustivel} ${codigo}`);
+      const { causa } = problemas[0];
+      const dono = sistemaDoCodigo(codigo);
+      assert.deepEqual(causa.explica, [codigo]);
+      if (causa.sistema !== dono && !(causa.soSistema && !causa.sistema)) assert.ok(OUTRO[dono]?.includes(causa.sistema), `${combustivel} ${codigo}: a causa "${causa.titulo}" é de "${causa.sistema}", e o código é de "${dono}"`);
+      if (causa.pare) param.add(codigo);
+      if (combustivel === 'diesel' && !/bobina/i.test(nomeDaFalha(codigo).texto)) assert.doesNotMatch(`${causa.titulo} ${causa.teste}`, /^Velas? gastas|^Vela, |bobina/i, codigo);
+    }
+  }
+  assert.deepEqual([...param].sort(), ['P0016', 'P0017', 'P0018', 'P0019', 'P0217', 'P0298', 'P0520', 'P0521', 'P0522', 'P0523', 'P0524']);
 });
 
 test('câmbio automatizado: todo código tem família, e só a tabela do próprio câmbio vale como fato', () => {

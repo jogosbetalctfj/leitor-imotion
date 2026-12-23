@@ -6,7 +6,7 @@ import { FAMILIAS } from './saber/cambio.js';
 import { acharAlertas, examinar, situacao } from './exames.js';
 import { nomeDaFalha } from './falhas.js';
 import { emFrase, maiuscula } from './formato.js';
-import { HIPOTESES, hipotesesDoCambio } from './hipoteses.js';
+import { HIPOTESES, hipotesesDoCambio, MISTURA } from './hipoteses.js';
 
 const CAMBIO = /^(7E9|18|18DAF118)$/; // o módulo do câmbio, quando responde ao OBD padrão
 const FORCAS = [[6, 'forte'], [3, 'média'], [-Infinity, 'fraca']];
@@ -73,20 +73,23 @@ function montar(h, c, s) {
   return {
     id: h.id, titulo: texto(h.titulo, s), sistema: h.sistema ?? null, familia: h.familia ?? null, peso: c.peso, forca, explica: [...c.explica], responde: [...c.responde],
     pistas: c.pistas, contra: c.contra, falta: [...new Set(c.falta)], porque: texto(h.porque, s), teste: texto(h.teste, s), cadeia: h.cadeia?.(s) ?? [],
-    evita: h.evita ?? q?.evita ?? [], naoGaste: q && !q.naoGaste.startsWith('AUSENTE') ? q.naoGaste : null, fontes: h.fontes ?? q?.fontes ?? [], pare: Boolean(h.pare), antes: Boolean(h.antes), soSistema: Boolean(h.soSistema),
+    evita: h.evita ?? q?.evita ?? [], naoGaste: q && !q.naoGaste.startsWith('AUSENTE') ? q.naoGaste : null, fontes: h.fontes ?? q?.fontes ?? [], pare: Boolean(texto(h.pare, s)), antes: Boolean(h.antes), soSistema: Boolean(h.soSistema),
   };
 }
+
+// Código que a norma deixa para cada fabricante. Os outros (P0, P2, U0…) valem para todas as marcas.
+const DO_FABRICANTE = /^P1|^P3[0-3]|^[BCU][1-3]/;
 
 // Falha que nenhuma causa explica: a página aponta ao menos o sistema dela, sem chamar isso de causa.
 function doSistema(alertas) {
   const grupos = new Map();
   for (const { codigo: c, modulo } of alertas) {
-    const id = CAMBIO.test(modulo) ? 'cambio' : sistemaDoCodigo(c) ?? (/^P(0[789]|27|28)/.test(c) ? 'cambio' : 'nenhum');
+    const id = CAMBIO.test(modulo) ? 'cambio' : sistemaDoCodigo(c) ?? (/^P(0[789]|27|28)/.test(c) ? 'cambio' : DO_FABRICANTE.test(c) ? 'marca' : c);
     grupos.set(id, [...(grupos.get(id) ?? []), c]);
   }
   return [...grupos].map(([id, cs]) => {
     const q = SISTEMAS[id];
-    const julgar = (s, p) => p.codigo(new RegExp(`^(${cs.join('|')})$`), 1, q ? `${cs.length > 1 ? 'são' : 'é'} do sistema "${q.nome}"` : id === 'cambio' ? `${cs.length > 1 ? 'vieram' : 'veio'} do câmbio` : 'sem descrição pública confirmada');
+    const julgar = (s, p) => p.codigo(new RegExp(`^(${cs.join('|')})$`), 1, q ? `${cs.length > 1 ? 'são' : 'é'} do sistema "${q.nome}"` : id === 'cambio' ? `${cs.length > 1 ? 'vieram' : 'veio'} do câmbio` : id === 'marca' ? 'sem descrição pública confirmada' : 'ainda sem explicação nesta página');
     if (q) return { id: `sistema-${id}`, sistema: id, soSistema: true, julgar, titulo: q.nome, porque: q.causas.slice(0, 2).map(simples).join(' '), teste: simples(q.confirma[0]) };
     if (id === 'cambio') {
       return {
@@ -94,7 +97,9 @@ function doSistema(alertas) {
         teste: 'Peça a leitura do módulo do câmbio num scanner que fale com ele. Antes, bateria boa e o nível do fluido.',
       };
     }
-    return { id: 'sistema-nenhum', sistema: null, soSistema: true, julgar, titulo: 'Falha própria da marca', porque: 'O código é do fabricante, e não há descrição pública confirmada nesta página: AUSENTE.', teste: 'Pesquise o código junto com a marca e o motor, ou leia no scanner da marca.' };
+    if (id === 'marca') return { id: 'sistema-marca', sistema: null, soSistema: true, julgar, titulo: 'Falha própria da marca', porque: 'O código é do fabricante, e não há descrição pública confirmada nesta página: AUSENTE.', teste: 'Pesquise o código junto com a marca e o motor, ou leia no scanner da marca.' };
+    const nome = nomeDaFalha(id);
+    return { id: `sistema-${id}`, sistema: null, soSistema: true, julgar, titulo: nome.fonte === 'AUSENTE' ? 'Falha sem explicação nesta página' : maiuscula(nome.texto), porque: 'A causa mais comum dela ainda não está nesta página: AUSENTE.', teste: 'Comece pelo conector e pelo fio da peça que o código cita, com a chave desligada. Depois pesquise o código junto com a marca e o motor.' };
   });
 }
 
@@ -131,7 +136,7 @@ function acharProblemas(s, alertas) {
 // ---------- perguntas: só depois do diagnóstico, e só as que podem mudar a causa ----------
 const SIM_NAO = ['Sim', 'Não'];
 const algum = (s, ...sintomas) => sintomas.some((q) => s.sintoma(q));
-const misturaFora = (s) => s.tem(/^P017[0-5]|^P2(177|178|187|188)/) || Math.abs(s.ajuste ?? 0) > 10;
+const misturaFora = (s) => s.tem(MISTURA) || Math.abs(s.ajuste ?? 0) > 10;
 // se(s): a pergunta tem a ver com o que este carro acusou, ou com o sintoma que a pessoa marcou?
 export const PERGUNTAS = [
   {
@@ -141,11 +146,11 @@ export const PERGUNTAS = [
   { id: 'velas', titulo: 'As velas foram trocadas há pouco?', apoio: 'nos últimos 20 mil km', opcoes: SIM_NAO, se: (s) => s.queimaRuim || algum(s, 'Falhando') },
   { id: 'depoisDeAbastecer', titulo: 'Fica ruim de pegar logo depois de abastecer?', opcoes: SIM_NAO, se: (s) => !s.diesel && (s.tem(/^P04[2-5]/) || s.ajuste < -10 || s.tem(/^P017[25]/) || algum(s, 'Não pega')) },
   { id: 'outroPosto', titulo: 'Começou depois de abastecer, ou de trocar o combustível?', opcoes: SIM_NAO, se: (s) => misturaFora(s) || s.queimaGeral || algum(s, 'Falhando') },
-  { id: 'completaAgua', titulo: 'Precisa completar a água do motor?', opcoes: SIM_NAO, se: (s) => s.tem(/^P0217|^P048|^P012[568]/) || s.agua >= 108 || algum(s, 'Esquentando') },
-  { id: 'mexeuBateria', titulo: 'A bateria foi desligada ou trocada há pouco?', opcoes: SIM_NAO, se: (s) => s.tem(/^P05[01]|^P0638|^P21/) },
-  { id: 'parado', titulo: 'Ficou vários dias parado?', opcoes: SIM_NAO, se: (s) => s.tem(/^P056/) || ['descarregada', 'baixa'].includes(s.ex.tensao?.estado) || algum(s, 'Não pega') },
-  { id: 'oleo', titulo: 'A troca de óleo está em dia?', opcoes: SIM_NAO, se: (s) => s.tem(/^P001|^P052|^P20(88|89|9)/) },
-  { id: 'trajetoCurto', titulo: 'Só roda perto, menos de 15 minutos por vez?', opcoes: SIM_NAO, se: (s) => s.diesel && !s.r.viagens && s.tem(/^P2463|^P2002|^P245|^P040/) },
+  { id: 'completaAgua', titulo: 'Precisa completar a água do motor?', opcoes: SIM_NAO, se: (s) => s.tem(/^P0217|^P048[0-5]|^P012[568]|^P2560/) || s.agua >= 108 || algum(s, 'Esquentando') },
+  { id: 'mexeuBateria', titulo: 'A bateria foi desligada ou trocada há pouco?', opcoes: SIM_NAO, se: (s) => s.tem(/^P05(0[5-9]|1[0189])|^P063[89]|^P21(0\d|1\d|7[2-6])/) },
+  { id: 'parado', titulo: 'Ficou vários dias parado?', opcoes: SIM_NAO, se: (s) => s.tem(/^P056[0-2]/) || ['descarregada', 'baixa'].includes(s.ex.tensao?.estado) || algum(s, 'Não pega') },
+  { id: 'oleo', titulo: 'A troca de óleo está em dia?', opcoes: SIM_NAO, se: (s) => s.tem(/^P00(1|2[0-5])|^P052[0-4]|^P20(8[89]|9[0-5])|^P26(4[5-9]|5\d|6[0-4])/) },
+  { id: 'trajetoCurto', titulo: 'Só roda perto, menos de 15 minutos por vez?', opcoes: SIM_NAO, se: (s) => s.diesel && !s.r.viagens && s.tem(/^P200[23]|^P24(4[AB]|5|6)|^P040/) },
 ];
 const NO_MAXIMO = 3;
 

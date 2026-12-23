@@ -95,7 +95,7 @@ test('toda falha que a página sabe nomear ganha uma causa ou, ao menos, o siste
 
 test('falha de marca, sem descrição pública: a página diz que é AUSENTE, e não chuta', () => {
   const c = primeira(leitura({ falhas: ['P1545'] }));
-  assert.deepEqual([c.id, c.forca, c.soSistema], ['sistema-nenhum', 'fraca', true]);
+  assert.deepEqual([c.id, c.forca, c.soSistema], ['sistema-marca', 'fraca', true]);
   assert.match(c.porque, /AUSENTE/);
 });
 
@@ -103,7 +103,7 @@ test('falhas da mesma raiz ficam num problema só', async () => {
   const juntas = async (nome) => diagnosticar(await doCarro(nome)).problemas.map((x) => [x.causa.id, x.causa.explica.join(' ')]);
   assert.deepEqual(await juntas('falhando'), [['um-cilindro', 'P0303 P0171']]);
   assert.deepEqual(await juntas('diesel'), [['egr', 'P0401 P2463']]);
-  assert.deepEqual(await juntas('muitas'), [['bateria', 'P0562'], ['bobina-dupla', 'P0300 P0301 P0304 P0171 P0420'], ['pedal', 'P2135'], ['sistema-nenhum', 'P1545']]);
+  assert.deepEqual(await juntas('muitas'), [['bateria', 'P0562'], ['bobina-dupla', 'P0300 P0301 P0304 P0171 P0420'], ['pedal', 'P2135'], ['sistema-marca', 'P1545']]);
   // tensão baixa com módulos reclamando uns dos outros: a raiz é a bateria, não a rede
   assert.deepEqual(causas(leitura({ falhas: ['U0121', 'U0155', 'P0562'], ...parado(11.3) })), ['bateria']);
   assert.deepEqual(causas(leitura({ falhas: ['U0121'] })), ['rede']);

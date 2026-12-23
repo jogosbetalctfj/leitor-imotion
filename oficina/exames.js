@@ -10,7 +10,7 @@ import { ehDiesel } from './sensores.js';
 // Duas letras depois do P0 dizem de que sensor é o circuito: vários de uma vez apontam para a alimentação deles.
 const CIRCUITO = [
   [/^P010[5-9]/, 'MAP'], [/^P010[0-4]/, 'MAF'], [/^P011[0-4]/, 'ar'], [/^P011[5-9]/, 'água'], [/^P012[0-4]|^P022\d/, 'borboleta'], [/^P21(2\d|3[0-3])/, 'pedal'],
-  [/^P019[0-4]/, 'flauta'], [/^P033[5-9]/, 'rotação'], [/^P034\d/, 'fase'], [/^P045[0-4]/, 'tanque'], [/^P053[0-4]/, 'ar-condicionado'], [/^P052[0-4]/, 'óleo'],
+  [/^P019[0-4]/, 'flauta'], [/^P033[5-9]/, 'rotação'], [/^P034\d/, 'fase'], [/^P045[0-4]/, 'tanque'], [/^P053[0-3]/, 'ar-condicionado'], [/^P052[0-3]/, 'óleo'],
 ];
 const unico = (l) => (new Set(l).size === 1 ? l[0] : null);
 
@@ -48,7 +48,7 @@ export function situacao(r, caso = {}) {
 
   const doCilindro = (inicio, fim) => [...new Set(codigos.map((c) => Number(c.slice(1))).filter((n) => /^\d+$/.test(String(n)) && n >= inicio && n <= fim).map((n) => n - inicio + 1))];
   const queimam = doCilindro(301, 312);
-  const bobinas = doCilindro(351, 362);
+  const bobinas = [...new Set([...doCilindro(351, 362), ...doCilindro(2300, 2335).map((n) => Math.ceil(n / 3))])]; // P2300 a P2302 são da bobina A, e assim por diante
   const bicos = [...new Set([...doCilindro(201, 212), ...doCilindro(261, 296).map((n) => Math.ceil(n / 3))])];
   const contas = (r.queima ?? []).map((q) => ({ cilindro: q.cilindro, n: Math.max(q.media ?? 0, q.ultimo ?? 0) })).sort((a, b) => b.n - a.n);
   const contagem = contas.length > 1 && contas[0].n >= 20 && contas[0].n >= 5 * (contas[1].n + 1) ? { ...contas[0], outros: contas[1].n } : null;
@@ -56,7 +56,7 @@ export function situacao(r, caso = {}) {
   // Qual cilindro falha: o código manda; sem código de cilindro, a bobina que acusou; sem ela, a conta que o próprio carro faz.
   const cilindro = queimam.length === 1 ? queimam[0] : queimam.length ? null : unico(bobinas) ?? contagem?.cilindro ?? null;
   const tem = (regra) => codigos.some((c) => regra.test(c));
-  const queimaRuim = tem(/^P03(0\d|1[0-6]|5\d|6[0-2])/);
+  const queimaRuim = tem(/^P03(0\d|1[0-46]|5\d|6[0-3])|^P23([0-2]\d|3[0-5])/);
   const sonda = (r.variacao ?? []).find((s) => s.un === 'V' && s.nome.startsWith('sonda 1')) ?? null;
 
   const queixas = caso.queixas ?? [];
@@ -236,7 +236,7 @@ export function examinar(s) {
 }
 
 // Medida em vermelho que o próprio carro já acusou em código: é um alerta só, e o código conta.
-const JA_DITO = { tensao: /^P056/, agua: /^P01(1[5-9]|2[568])|^P0217/, ar: /^P011[0-4]/, mistura: /^P017[0-5]|^P2(177|178|187|188)/, cambio: /^P09(3|4)|^P2(712|901)/ };
+const JA_DITO = { tensao: /^P056[0-3]/, agua: /^P01(1[5-9]|2[568])|^P0217/, ar: /^P011[0-4]/, mistura: /^P017[0-5]|^P2(17[7-9]|180|18[7-9]|19[0-4])/, cambio: /^P09(3|4)|^P2(712|901)/ };
 
 // O que o carro acusou. Cada item: { id, tipo, … }. id = o código da falha ou o nome do exame em vermelho.
 export function acharAlertas(s, exames = examinar(s)) {

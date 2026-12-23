@@ -3,6 +3,7 @@
 // o código diz onde o computador sentiu o problema, não qual peça trocar.
 // Código que não está aqui sai como "sem descrição nesta lista" (AUSENTE), nunca com um palpite.
 import { descrever as descreverGeral } from '../src/codigos.js';
+import { OUTROS_NOMES } from './saber/nomes.js';
 
 const N = {};
 const cod = (n) => `P${String(n).padStart(4, '0')}`; // 101 → P0101
@@ -213,6 +214,7 @@ export function nomeDaFalha(codigo) {
   const c = String(codigo).slice(0, 5).toUpperCase();
   if (N[c]) return { texto: N[c], fonte: 'SAE genérico' };
   const g = descreverGeral(c); // câmbio, bateria e rede: a lista do leitor principal
+  if (g.fonte === 'AUSENTE' && OUTROS_NOMES[c]) return { texto: OUTROS_NOMES[c], fonte: 'SAE genérico' };
   if (/fórum/.test(g.fonte)) return { texto: 'código do fabricante (sem descrição pública confirmada)', fonte: 'AUSENTE' };
   return g;
 }

@@ -14,22 +14,34 @@
 //
 // Os pesos são nossos, tirados do caderno de dicas e das fontes de saber/causas.js: nenhum mecânico conferiu ainda.
 // O resultado sai sempre como conclusão da página, com o teste que confirma antes de comprar peça.
-// titulo, teste e cadeia podem depender da leitura. pare: não rodar com o carro. antes: resolve-se primeiro, porque confunde o resto.
+// titulo, porque, teste, cadeia e pare podem depender da leitura. pare: não rodar com o carro. antes: resolve-se primeiro, porque confunde o resto.
+// Cada regra de código foi conferida título por título contra a lista da norma (SAE J2012): ver test/oficina-saber.test.mjs.
 import { comSinal, emFrase, minuscula, num, volts } from './formato.js';
 import { FAMILIAS, falhaDoCambio } from './saber/cambio.js';
 
-const POBRE = /^P0(171|174)|^P2(177|187|279)|^P2096/;
-const RICA = /^P0(172|175)|^P2(178|188)|^P2097/;
-const MISTURA = /^P017[0-5]|^P2(177|178|187|188|279)|^P209[67]/;
-const QUEIMA = /^P03(0\d|1[0-6])/;
-const CATALISADOR = /^P04(2|3)[01]/;
-const AQUECEDOR = /^P00(3[0-2]|3[6-8]|5[0-2]|5[6-8])|^P01(35|41|47|55|61|67)/;
-const SONDA = /^P01(3[0-46-9]|4[0-6]|5[0-46-9]|6[0-6])|^P2(195|196|270|271)/;
-const PURGA = /^P04(41|4[3-5]|5[89]|96)/;
-const PEDAL = /^P012[0-4]|^P022\d|^P21(2\d|3\d)/;
-const LIMITADO = /^P21(0[4-9]|10)/;
-const ROTACAO = /^P03(2[0-3]|3[5-9])/;
-const FASE = /^P03(4\d|6[5-9])/;
+const POBRE = /^P0(171|174)|^P2(177|179|187|189|191|193)|^P209[68]/;
+const RICA = /^P0(172|175)|^P2(178|180|188|190|192|194)|^P209[79]/;
+export const MISTURA = /^P017[0-5]|^P2(17[7-9]|180|18[7-9]|19[0-4])|^P209[6-9]/;
+const VAZA_AR = /^P2(279|28[0-2])/;
+const QUEIMA = /^P03(0\d|1[0-46]|63)/; // P0315 é outra coisa: a central ainda não aprendeu o giro do motor
+const CATALISADOR = /^P04[23][0-3]/;
+const AQUECEDOR = /^P00(3[0-2]|3[6-8]|4[2-4]|5\d|6[0-4])|^P01(35|41|47|55|61|67)/;
+const SONDA = /^P004[01]|^P01(3[0-46-9]|4[02-6]|5[0-46-9]|6[02-6])|^P2(19[5-8]|23[1-9]|24\d|25[0-6]|27[0-8]|29[78]|41[4-7]|62[6-9]|63[01])|^P2A0[0-5]/;
+const PURGA = /^P04(41|4[3-5]|5[89]|6[5-9]|9[67])/;
+const PEDAL = /^P012[0-4]|^P022\d|^P21(09|1[3-7]|2\d|3\d|40|6[3-8])/;
+const LIMITADO = /^P21(0[4-6]|10)/;
+const ROTACAO = /^P03(2[0-3]|3[5-9]|8[5-9])/;
+const FASE = /^P03(4\d|6[5-9]|9[0-4])/;
+const COMANDO = /^P00(1[0-5]|2\d|7[5-9]|8[0-6])|^P20(8[89]|9[0-5])|^P26(4[5-9]|5\d|6[0-4])/;
+const VENTOINHA = /^P048[0-5]|^P049[3-5]|^P052[6-9]|^P069[1-6]/;
+const ARLA = /^P20(3[7-9A-F]|4[\dF]|5\d|6[0-4]|7F|A1|B[9A-F]|C0|E[89EF]|F[45])/;
+const NOX = /^P22([01]\d|2[0-5]|9[EF])/;
+const FULIGEM = /^P200[23]|^P24(4[AB]|58|59|6[345])/;
+// Os códigos de um cilindro: a bobina dele, o circuito do bico dele e a conta de equilíbrio (P0263, P0266… de três em três).
+const bobinaDo = (c) => new RegExp(`^P0${350 + c}$|^P2(${[0, 1, 2].map((n) => 297 + 3 * c + n).join('|')})$`);
+const BOBINA = /^P03(5\d|6[0-2])|^P23([0-2]\d|3[0-5])/;
+const EQUILIBRIO = /^P02(63|66|69|72|75|78|81|84|87|90|93|96)/;
+const BICO = /^P02(0\d|1[0-2])|^P02(6[124578]|7[0134679]|8[023568]|9[1245]|89)/;
 
 const fora = (s) => (s.ajuste === null ? 0 : s.ajuste);
 const temPobre = (s) => s.tem(POBRE) || fora(s) > 10;
@@ -49,6 +61,7 @@ function rica(s, p, peso) {
   else if (fora(s) < -10) p.a(1, `A central tira ${porCento(s.ajuste)} de combustível para compensar.`);
 }
 const exame = (s, id) => s.ex[id]?.estado;
+const soUmSemNumero = (s) => s.tem(/^P0314/) && !s.tem(/^P0300/);
 
 export const HIPOTESES = [
   // ---------- energia: vem antes, porque bateria fraca inventa falha em todo lugar ----------
@@ -75,7 +88,7 @@ export const HIPOTESES = [
       if (exame(s, 'tensao') === 'carga alta') p.alerta('tensao', 6, `${volts(s.volts)}. Acima de 15 V a carga está alta demais.`);
       if (exame(s, 'tensao') === 'sem carga') p.alerta('tensao', 6, `Só ${volts(s.volts)} com o motor ligado. O normal é de 13,8 a 14,5 V.`);
       if (exame(s, 'tensao') === 'carga baixa') p.a(2, `${volts(s.volts)} com o motor ligado: baixo.`);
-      p.codigo(/^P0(56[0-3]|62[0-2])/, 3, 'problema na carga da bateria');
+      p.codigo(/^P056[0-3]|^P062[0-356]|^P250[0-4]/, 3, 'problema na carga da bateria');
       if (exame(s, 'tensao') === 'carregando') p.contra(4, `Na leitura ele carregava bem: ${volts(s.volts)}.`);
       if (s.ligado === false) p.contra(1, 'A leitura foi com o motor desligado: ligue e leia de novo.');
       p.falta('Tensão com o motor a 2.000 rpm, farol e ventilador ligados.');
@@ -93,8 +106,7 @@ export const HIPOTESES = [
     julgar(s, p) {
       if (exame(s, 'agua') === 'ferveu') p.alerta('agua', 7, `A água está em ${num(s.agua)}°C. O normal vai até uns 107°C.`);
       else if (exame(s, 'agua') === 'no limite') p.a(2, `A água está em ${num(s.agua)}°C, perto do limite.`);
-      p.codigo(/^P0217/, 5, 'superaquecimento');
-      p.codigo(/^P048\d/, 4, 'defeito no circuito do eletroventilador');
+      p.codigo(/^P0217|^P0298/, 5, 'superaquecimento');
       if (s.noRetrato(0x05) > 110 && s.noRetrato(0x05) < 140) p.a(3, `Quando a falha apareceu, a água estava em ${num(s.noRetrato(0x05))}°C.`);
       p.queixa('Esquentando', 3, 'Ele esquenta.');
       if (s.resp.completaAgua === 'Sim') p.a(2, 'Você completa a água: tem vazamento.');
@@ -103,6 +115,18 @@ export const HIPOTESES = [
     porque: 'Vazamento, eletroventilador que não liga, válvula termostática presa fechada, bomba-d’água gasta ou radiador entupido.',
     teste: 'Com o motor frio, veja o nível do reservatório. Depois ligue e espere: o eletroventilador tem que entrar antes de a água passar de uns 105°C.',
     cadeia: () => ['Falta água, ou ela não circula', 'O calor não sai do motor', 'A junta do cabeçote empena ou queima', 'O conserto fica muito mais caro'],
+  },
+  {
+    id: 'ventoinha', sistema: 'arrefecimento', antes: true, pare: (s) => exame(s, 'agua') === 'ferveu', titulo: 'Eletroventilador: motor, relé ou fio',
+    julgar(s, p) {
+      p.codigo(VENTOINHA, 5, 'defeito no circuito do ventilador do radiador');
+      if (exame(s, 'agua') === 'ferveu') p.alerta('agua', 3, `Com a água em ${num(s.agua)}°C, ele já tinha que estar ligado.`);
+      p.sintoma('Esquentando', 2, 'Ele esquenta.');
+      p.falta('Ligado direto na bateria, o ventilador gira?');
+    },
+    porque: 'Fusível queimado, relé que não fecha, conector derretido ou o motor do ventilador, que gastou.',
+    teste: 'Com o motor ligado, ligue o ar-condicionado: na maioria dos carros o ventilador entra logo. Não entrou? Fusível e relé primeiro, e só depois o motor dele.',
+    cadeia: () => ['O ventilador deixa de ligar', 'No trânsito parado, falta vento no radiador', 'A água passa do ponto', 'A junta do cabeçote empena ou queima'],
   },
   {
     id: 'termostatica', sistema: 'arrefecimento', titulo: 'Válvula termostática presa aberta, ou retirada',
@@ -122,9 +146,9 @@ export const HIPOTESES = [
     julgar(s, p) {
       if (exame(s, 'agua') === 'sensor aberto') p.alerta('agua', 6, 'O sensor marca −40°C: é o que aparece com o fio aberto.');
       if (exame(s, 'agua') === 'sensor em curto') p.alerta('agua', 5, `O sensor marca ${num(s.agua)}°C: é sinal de curto no fio ou no sensor.`);
-      p.codigo(/^P011[5-9]/, 5, 'defeito no circuito desse sensor');
+      p.codigo(/^P011[5-9]|^P218[2-6]/, 5, 'defeito no circuito desse sensor');
       p.efeito(RICA, 'com a temperatura errada, a central erra a dose de combustível', fora(s) < 0 ? 'mistura' : null);
-      p.efeito(/^P012[568]|^P048\d/, 'sem a temperatura certa, a central não sabe se o motor esquentou');
+      p.efeito(/^P012[568]|^P048[0-5]/, 'sem a temperatura certa, a central não sabe se o motor esquentou');
       p.falta('Solte o conector e leia de novo: se o valor muda, o fio está bom e o sensor não.');
     },
     porque: 'Conector solto ou oxidado, fio partido ou sensor queimado.',
@@ -135,7 +159,7 @@ export const HIPOTESES = [
     id: 'sensor-ar', sistema: 'temperatura', titulo: 'Sensor de temperatura do ar, ou o fio dele',
     julgar(s, p) {
       if (['sensor aberto', 'sensor em curto'].includes(exame(s, 'ar'))) p.alerta('ar', 5, `O sensor marca ${num(s.v(0x0f)).replace('-', '−')}°C: fio ou sensor com defeito.`);
-      p.codigo(/^P01(1[0-4]|27)/, 5, 'defeito no circuito desse sensor');
+      p.codigo(/^P011[0-4]|^P009[5-9]/, 5, 'defeito no circuito desse sensor');
       p.falta('Em muitos carros ele fica dentro do MAP ou do MAF: a peça é uma só.');
     },
     porque: 'Conector solto ou oxidado, fio partido ou sensor queimado.',
@@ -146,11 +170,11 @@ export const HIPOTESES = [
   {
     id: 'um-cilindro', sistema: 'ignicao', titulo: (s) => `Vela, cabo ou bobina do cilindro ${s.cilindro}`,
     julgar(s, p) {
-      if (!s.cilindro) return;
+      if (!s.cilindro || s.diesel) return; // diesel não tem vela de ignição: ver bico-diesel
       const c = s.cilindro;
       if (s.cilindros.length) p.codigo(QUEIMA, 5, `só o cilindro ${c} falha. É peça dele, não um problema geral`);
       else p.codigo(QUEIMA, 3, 'a queima falha');
-      p.codigo(new RegExp(`^P03${50 + c}`), 4, `a bobina do cilindro ${c} também acusou o circuito`);
+      p.codigo(bobinaDo(c), 4, `a bobina do cilindro ${c} também acusou o circuito`);
       if (s.contagem) p.a(2, `O próprio carro contou ${num(s.contagem.n)} falhas nesse cilindro${s.contagem.outros <= 5 ? ' e quase nenhuma nos outros' : ''}.`);
       p.efeito(POBRE, 'o que não queima sai com oxigênio, e a sonda lê como mistura pobre', fora(s) > 0 ? 'mistura' : null);
       p.efeito(CATALISADOR, 'o combustível cru esquenta e estraga o catalisador');
@@ -167,9 +191,9 @@ export const HIPOTESES = [
   {
     id: 'bobina-dupla', sistema: 'ignicao', titulo: (s) => `Bobina ou cabos dos cilindros ${emFrase(s.cilindros.map(String))}`,
     julgar(s, p) {
-      if (!s.gemeos) return;
+      if (!s.gemeos || s.diesel) return;
       p.codigo(QUEIMA, 6, `falham juntos os cilindros ${emFrase(s.cilindros.map(String))}, que em muitos motores dividem a mesma bobina`);
-      p.codigo(/^P035\d/, 3, 'a bobina também acusou o circuito');
+      p.codigo(BOBINA, 3, 'a bobina também acusou o circuito');
       p.efeito(POBRE, 'o que não queima sai com oxigênio, e a sonda lê como mistura pobre', fora(s) > 0 ? 'mistura' : null);
       p.efeito(CATALISADOR, 'o combustível cru esquenta e estraga o catalisador');
       p.falta('Confirme se neste motor os dois dividem a bobina (centelha perdida).');
@@ -180,9 +204,10 @@ export const HIPOTESES = [
     fontes: ['ob-ea111', 'om-vela-bobina'],
   },
   {
-    id: 'velas', sistema: 'ignicao', titulo: 'Velas gastas: a falha é geral, não de um cilindro',
+    id: 'velas', sistema: 'ignicao', titulo: (s) => (soUmSemNumero(s) ? 'Vela, cabo ou bobina de um cilindro' : 'Velas gastas: a falha é geral, não de um cilindro'),
     julgar(s, p) {
-      if (s.queimaGeral) p.codigo(QUEIMA, 3, 'a queima falha em vários cilindros. A causa é comum a todos');
+      if (s.diesel) return;
+      if (s.queimaGeral) p.codigo(QUEIMA, 3, soUmSemNumero(s) ? 'um cilindro falha, e o carro não disse qual' : 'a queima falha em vários cilindros. A causa é comum a todos');
       else if (!s.queimaRuim && !s.cilindro && s.sintoma('Falhando')) p.queixa('Falhando', 1, 'Ele falha, e o carro não disse em qual cilindro.');
       else return;
       if (s.ajuste !== null && Math.abs(s.ajuste) <= 10) p.a(2, `A mistura está normal (${porCento(s.ajuste)}): sobra a faísca.`);
@@ -201,8 +226,8 @@ export const HIPOTESES = [
     id: 'bico', sistema: 'combustivel', titulo: (s) => (s.bico ? `Bico injetor do cilindro ${s.bico}, ou o fio dele` : 'Bicos injetores, ou o fio deles'),
     julgar(s, p) {
       if (s.diesel) return;
-      p.codigo(/^P02(0\d|1[0-2])/, 5, 'defeito no circuito do bico');
-      p.codigo(/^P02(6[1-9]|7\d|8\d|9[0-6])/, 4, 'um cilindro trabalhando diferente dos outros');
+      p.codigo(BICO, 5, 'defeito no circuito do bico');
+      p.codigo(EQUILIBRIO, 4, 'um cilindro trabalha diferente dos outros');
       if (s.bico && s.cilindro === s.bico) p.efeito(QUEIMA, 'sem combustível, o cilindro não queima');
       p.falta('Há pulso no conector do bico? Sem pulso, o defeito é no fio ou na central.');
     },
@@ -211,15 +236,30 @@ export const HIPOTESES = [
     fontes: ['ob-bico', 'ap-reserva'],
   },
 
+  {
+    id: 'reserva', sistema: 'combustivel', titulo: 'Tanque quase vazio quando falhou',
+    julgar(s, p) {
+      p.codigo(/^P0313/, 5, 'falhou com pouco combustível no tanque');
+      p.efeito(QUEIMA, 'sem combustível, os cilindros falham');
+      p.falta('A luz não volta com o tanque acima de um quarto.');
+    },
+    porque: 'Na reserva, a bomba puxa ar nas curvas e nas subidas, e também a sujeira do fundo do tanque.',
+    teste: 'Abasteça e rode alguns dias antes de comprar peça. Voltou a falhar com o tanque cheio? Aí sim, procure a peça.',
+    cadeia: () => ['O carro roda na reserva', 'Na curva ou na subida, a bomba puxa ar', 'Falta combustível por um instante', 'Os cilindros falham e a luz acende'],
+    fontes: ['ap-reserva'],
+  },
+
   // ---------- mistura ----------
   {
     id: 'ar-falso', sistema: 'pobre', titulo: 'Ar entrando onde não devia',
     julgar(s, p) {
-      if (s.diesel || !temPobre(s)) return;
-      pobre(s, p, 3);
+      if (s.diesel || !(temPobre(s) || s.tem(VAZA_AR) || s.tem(/^P0068/))) return;
+      p.codigo(VAZA_AR, 6, 'o próprio carro percebeu ar entrando fora do caminho');
+      p.codigo(/^P0068/, 3, 'entra um ar que não combina com a abertura da borboleta');
+      if (temPobre(s)) pobre(s, p, 3);
       if (s.temMAF) p.a(1, 'Este carro mede o ar no começo do caminho (MAF): o que entra depois não é contado.');
       else p.contra(1, 'Este carro mede o ar só pelo MAP, e aí a entrada de ar quase não mexe na correção.');
-      if (s.tem(/^P2(187|279)/)) p.a(2, 'A mistura fica pobre na marcha lenta, quando um furo pesa mais.');
+      if (s.tem(/^P218[79]/)) p.a(2, 'A mistura fica pobre na marcha lenta, quando um furo pesa mais.');
       if (exame(s, 'lenta') === 'alta') p.a(1, `A marcha lenta está alta: ${num(s.lentaQuente)} rpm.`);
       p.codigo(/^P0507/, 2, 'marcha lenta acima do esperado');
       p.falta('Compare a correção na marcha lenta e a 2.500 rpm: se melhora acelerando, é entrada de ar.');
@@ -234,15 +274,16 @@ export const HIPOTESES = [
       if (s.diesel) return;
       p.codigo(/^P0087/, 6, 'pressão de combustível baixa');
       p.codigo(/^P019[0-4]/, 3, 'defeito no sensor de pressão do combustível');
-      p.codigo(/^P023[0-3]|^P062[7-9]/, 4, 'defeito no circuito da bomba de combustível');
+      p.codigo(/^P00(89|9[0-2])/, 4, 'o regulador de pressão do combustível não responde');
+      p.codigo(/^P023[0-3]|^P062[7-9]|^P263[2-6]/, 4, 'defeito no circuito da bomba de combustível');
       if (temPobre(s)) {
         pobre(s, p, 3);
         if (!s.temMAF) p.a(2, 'Em carro só com MAP, mistura pobre quase sempre é combustível de menos.');
-        if (s.tem(/^P2177/)) p.a(1, 'A mistura fica pobre fora da marcha lenta, quando o motor pede mais.');
+        if (s.tem(/^P2(177|179|191|193)/)) p.a(1, 'A mistura fica pobre fora da marcha lenta, quando o motor pede mais.');
       }
       p.sintoma('Sem força', 1, 'Ele está sem força.');
       if (s.respondeu('quando', 'Acelerando')) p.a(1, 'Piora acelerando.');
-      if (!s.cilindro) p.efeito(/^P030[0-9]/, 'com pouco combustível, vários cilindros falham');
+      if (!s.cilindro) p.efeito(QUEIMA, 'com pouco combustível, vários cilindros falham');
       p.falta('A pressão da linha na marcha lenta e com carga, comparada com a do fabricante.');
     },
     porque: 'Filtro vencido, sujeira do fundo do tanque ou bomba cansada.',
@@ -268,6 +309,7 @@ export const HIPOTESES = [
     id: 'map', sistema: 'medidorAr', titulo: 'Sensor de pressão do coletor (MAP), o fio ou a mangueira dele',
     julgar(s, p) {
       p.codigo(/^P010[5-9]/, 5, 'o próprio sensor acusou defeito');
+      p.codigo(/^P0069/, 4, 'ele não combina com a pressão do ar de fora');
       if (exame(s, 'vacuo') === 'não bate') p.a(2, `Com o motor desligado ele marca ${num(s.v(0x0b))} kPa. Deveria marcar perto de 100.`);
       if (!s.temMAF) p.efeito(/^P0(171|172|068)/, 'é por ele que este carro calcula o combustível', 'mistura');
       p.falta('Chegam 5 V no conector?');
@@ -277,7 +319,7 @@ export const HIPOTESES = [
     fontes: ['ob-pressoes', 'ob-maf-map'],
   },
   {
-    id: 'purga', sistema: 'canister', titulo: 'Válvula do cânister presa aberta',
+    id: 'purga', sistema: 'canister', titulo: (s) => (s.tem(/^P0496/) || temRica(s) || s.resp.depoisDeAbastecer === 'Sim' ? 'Válvula do cânister presa aberta' : 'Válvula do cânister, ou o fio dela'),
     julgar(s, p) {
       if (s.diesel) return;
       p.codigo(PURGA, 4, 'defeito na válvula que manda o vapor do tanque para o motor');
@@ -338,7 +380,7 @@ export const HIPOTESES = [
 
   // ---------- sondas e catalisador ----------
   {
-    id: 'aquecedor', sistema: 'sonda', titulo: (s) => `Aquecedor da sonda ${s.tem(/^P003[0-2]|^P0135|^P005[0-2]|^P0155/) ? 'da frente' : 'de trás'}`,
+    id: 'aquecedor', sistema: 'sonda', titulo: (s) => `Aquecedor da sonda ${s.tem(/^P003[0-2]|^P005[0-39]|^P01[35]5/) ? 'da frente' : 'de trás'}`,
     julgar(s, p) {
       p.codigo(AQUECEDOR, 5, 'defeito na resistência que esquenta a sonda');
       p.efeito(SONDA, 'sem aquecer, a sonda demora a responder');
@@ -378,7 +420,7 @@ export const HIPOTESES = [
   {
     id: 'tampa', sistema: 'canister', titulo: 'Tampa do tanque ou mangueira do vapor',
     julgar(s, p) {
-      p.codigo(/^P04(4[026-9]|5[0-7])/, 5, 'o sistema de vapor do tanque não segura a pressão');
+      p.codigo(/^P04(4[02]|5[5-7])/, 5, 'o sistema de vapor do tanque não segura a pressão');
       p.falta('A luz apaga sozinha depois de alguns dias com a tampa bem fechada.');
     },
     porque: 'Tampa mal fechada, borracha ressecada ou mangueira do cânister solta.',
@@ -388,7 +430,7 @@ export const HIPOTESES = [
 
   // ---------- borboleta e pedal ----------
   {
-    id: 'pedal', sistema: 'borboleta', titulo: (s) => (s.tem(/^P21(2\d|3[0-3]|38)/) ? 'Pedal do acelerador, ou o conector dele' : 'Corpo de borboleta: sensor ou conector'),
+    id: 'pedal', sistema: 'borboleta', titulo: (s) => (s.tem(/^P21(2\d|3[0-4]|38|40)/) ? 'Pedal do acelerador, ou o conector dele' : 'Corpo de borboleta: sensor ou conector'),
     julgar(s, p) {
       p.codigo(PEDAL, 5, 'os dois sensores não contam a mesma história');
       p.efeito(LIMITADO, 'a central limitou a força do motor de propósito, por segurança');
@@ -402,9 +444,10 @@ export const HIPOTESES = [
   {
     id: 'borboleta', sistema: 'borboleta', titulo: 'Borboleta suja, ou sem o aprendizado',
     julgar(s, p) {
-      p.codigo(/^P05(0[5-9]|1[01])/, 3, 'o carro não consegue segurar a marcha lenta');
+      p.codigo(/^P05(0[5-9]|1[189])/, 3, 'o carro não consegue segurar a marcha lenta');
       p.codigo(/^P2176/, 4, 'a central perdeu a posição de repouso da borboleta');
-      p.codigo(/^P0638|^P21(0[0-3]|1[1-9])/, 3, 'a borboleta não responde como a central pede');
+      p.codigo(/^P063[89]|^P21(0[0-378]|1[1289])/, 3, 'a borboleta não responde como a central pede');
+      p.codigo(/^P217[2-5]/, 3, 'o ar que passa não combina com a abertura da borboleta');
       if (s.tem(LIMITADO) && !s.tem(PEDAL)) p.codigo(LIMITADO, 2, 'a central limitou a força do motor de propósito');
       if (s.resp.mexeuBateria === 'Sim') p.a(3, 'A bateria foi desligada há pouco, e aí o aprendizado se perde.');
       if (exame(s, 'lenta') === 'oscila') p.a(1, `A marcha lenta oscila ${num(s.oscila)} rpm.`);
@@ -462,7 +505,7 @@ export const HIPOTESES = [
   {
     id: 'comando', sistema: 'comando', titulo: 'Comando variável: óleo ou válvula do comando',
     julgar(s, p) {
-      p.codigo(/^P001[0-5]|^P20(88|89|90|91)/, 5, 'o comando não chega na posição que a central pede');
+      p.codigo(COMANDO, 5, 'o comando de válvulas não responde como a central pede');
       if (s.resp.oleo === 'Não') p.a(2, 'A troca de óleo está atrasada, e quem move o comando é o óleo.');
       p.falta('Nível e idade do óleo.');
     },
@@ -475,7 +518,7 @@ export const HIPOTESES = [
   {
     id: 'cinco-volts', sistema: 'modulo', antes: true, titulo: 'Linha de 5 V dos sensores, ou um terra ruim',
     julgar(s, p) {
-      p.codigo(/^P06(41|51|97)/, 7, 'caiu a tensão que a central manda para os sensores');
+      p.codigo(/^P06(4[1-3]|5[1-3]|9[7-9])/, 7, 'caiu a tensão que a central manda para os sensores');
       if (s.sensoresFora >= 3) p.codigo(new RegExp(`^(${s.circuitos.join('|')})$`), 6, 'vários sensores ao mesmo tempo. O que eles têm em comum é a alimentação e o terra');
       p.falta('5 V nos conectores. Soltando os sensores um a um, a tensão volta?');
     },
@@ -486,7 +529,7 @@ export const HIPOTESES = [
   {
     id: 'central', sistema: 'modulo', titulo: 'Alimentação da central, antes da própria central',
     julgar(s, p) {
-      p.codigo(/^P060\d|^P068[5-8]/, 3, 'a central acusou erro nela mesma, ou no relé que a alimenta');
+      p.codigo(/^P060[1-7]|^P0610|^P068[5-9]|^P0690|^P25(0[5-9]|1[01])/, 3, 'a central acusou erro nela mesma, ou no relé que a alimenta');
       if (exame(s, 'tensao') === 'descarregada' || exame(s, 'tensao') === 'baixa') p.contra(1, 'A bateria está baixa, e isso também grava este código.');
       p.falta('Positivo, pós-chave e terra da central, medidos com carga.');
     },
@@ -496,19 +539,30 @@ export const HIPOTESES = [
   {
     id: 'rede', sistema: 'rede', titulo: 'Um módulo saiu da conversa: tensão, fio ou o próprio módulo',
     julgar(s, p) {
-      p.codigo(/^U/, 4, 'um módulo reclama que outro sumiu da conversa');
+      p.codigo(/^U0[0-2]|^P0600/, 4, 'um módulo reclama que outro sumiu da conversa');
+      p.codigo(/^U04/, 3, 'um módulo recebeu do outro um dado que não serve. O defeito costuma estar em quem mandou');
+      p.codigo(/^U[1-3]/, 2, 'falha de conversa entre módulos, com número próprio da marca');
       if (['descarregada', 'baixa'].includes(exame(s, 'tensao'))) p.contra(2, 'A bateria está baixa: carregue e leia de novo antes de procurar fio.');
       p.falta('Quais módulos respondem no scanner. O que falta é o suspeito.');
     },
     porque: 'Bateria que caiu, conector com água, acessório ligado no fio da rede ou o módulo que parou.',
     teste: 'Bateria boa, leia de novo. Se fica, liste os módulos que respondem e procure o que sumiu.',
   },
+  {
+    id: 'programa', sistema: 'rede', titulo: 'Módulo trocado, ou programa que não combina',
+    julgar(s, p) {
+      p.codigo(/^U03/, 5, 'o programa de um módulo não combina com o do outro');
+      p.falta('Foi trocado ou atualizado algum módulo há pouco?');
+    },
+    porque: 'Módulo usado no lugar do original, ou atualização feita em um e não no outro.',
+    teste: 'Compare o número da peça e a versão do programa dos dois módulos no scanner da marca.',
+  },
 
   // ---------- diesel ----------
   {
     id: 'dpf', sistema: 'dpf', titulo: 'Filtro de partículas cheio de fuligem',
     julgar(s, p) {
-      p.codigo(/^P2002|^P2003|^P24(4[AB]|5[2-9]|63)/, 5, 'o filtro de partículas está cheio, ou não limpa');
+      p.codigo(FULIGEM, 5, 'o filtro de partículas está cheio, ou não limpa');
       if (s.curtas) p.a(3, 'O próprio carro mostra que quase todo trajeto é curto: o filtro não chega a se limpar.');
       if (s.resp.trajetoCurto === 'Sim') p.a(2, 'Ele só roda perto.');
       if (s.tem(/^P040\d/)) p.a(1, 'A EGR também falha, e ela presa aberta faz mais fuligem.');
@@ -519,22 +573,34 @@ export const HIPOTESES = [
     cadeia: () => ['O carro só faz trajeto curto', 'O escapamento não esquenta', 'A fuligem não queima e enche o filtro', 'O carro acende a luz e corta a força'],
   },
   {
+    id: 'sensor-dpf', sistema: 'dpf', titulo: 'Sensor do filtro de partículas, ou a mangueirinha dele',
+    julgar(s, p) {
+      p.codigo(/^P245[2-6]/, 4, 'o sensor que mede a sujeira do filtro acusou defeito');
+      if (s.tem(FULIGEM)) p.a(1, 'Sem ele, a central erra a hora de limpar o filtro.');
+      p.falta('Motor desligado: o sensor tem que marcar zero de diferença.');
+    },
+    porque: 'Mangueirinha entupida, rachada ou derretida pelo calor, conector ruim ou o próprio sensor.',
+    teste: 'Comece pelas duas mangueirinhas que vão do escapamento ao sensor. Depois o conector, e só então o sensor.',
+  },
+  {
     id: 'egr', sistema: 'egr', titulo: 'EGR carbonizada',
     julgar(s, p) {
-      p.codigo(/^P040\d/, 4, 'a válvula que devolve o gás do escapamento não responde como devia');
+      p.codigo(/^P040\d|^P048[6-9]|^P0490|^P214[1-5]|^P24(13|2[5-7]|57)/, 4, 'a válvula que devolve o gás do escapamento não responde como devia');
       if (exame(s, 'egr') === 'não chega') p.a(2, `A central pede uma abertura e a válvula não chega: diferença de ${porCento(s.v(0x2d))}.`);
       if (s.curtas || s.resp.trajetoCurto === 'Sim') p.a(1, 'Trajeto curto acumula fuligem nela.');
-      if (s.diesel) p.efeito(/^P2463|^P2002/, 'EGR presa aberta faz mais fuligem e enche o filtro');
+      if (s.diesel) p.efeito(FULIGEM, 'EGR presa aberta faz mais fuligem e enche o filtro');
       p.falta('A válvula abre e fecha até o fim quando acionada?');
     },
     porque: 'Fuligem que endurece na válvula. Trajeto curto e motor frio aceleram.',
     teste: 'Tire a válvula e limpe antes de trocar. Depois, o aprendizado, se o carro pede.',
-    cadeia: (s) => [s.curtas ? 'O carro só faz trajeto curto' : 'O motor roda pouco e frio', 'A fuligem endurece na válvula EGR', ...(s.tem(/^P2463|^P2002/) ? ['Presa, ela faz mais fuligem ainda', 'O filtro de partículas enche', 'O carro acende a luz e corta a força'] : ['Ela trava', 'O motor falha ou solta fumaça'])],
+    cadeia: (s) => [s.curtas ? 'O carro só faz trajeto curto' : 'O motor roda pouco e frio', 'A fuligem endurece na válvula EGR', ...(s.tem(FULIGEM) ? ['Presa, ela faz mais fuligem ainda', 'O filtro de partículas enche', 'O carro acende a luz e corta a força'] : ['Ela trava', 'O motor falha ou solta fumaça'])],
   },
   {
-    id: 'turbo', sistema: 'turbo', titulo: (s) => (s.tem(/^P0234/) ? 'Turbo com pressão demais' : 'Turbo com pressão de menos: mangueira, válvula ou turbina'),
+    id: 'turbo', sistema: 'turbo',
+    titulo: (s) => (s.tem(/^P0234|^P0049/) ? 'Turbo com pressão demais' : s.tem(/^P0299|^P226[23]/) ? 'Turbo com pressão de menos: mangueira, válvula ou turbina' : 'Controle do turbo: sensor, válvula ou fio'),
     julgar(s, p) {
-      p.codigo(/^P02(3[4-9]|4[3-6]|99)|^P004[5-8]|^P2263/, 5, 'pressão do turbo fora do esperado');
+      p.codigo(/^P02(34|99)|^P0049|^P226[1-3]/, 5, 'pressão do turbo fora do esperado');
+      p.codigo(/^P00(3[3-59]|4[5-8])|^P02(3[5-9]|4\d|50)|^P256[2-6]/, 4, 'defeito no circuito que mede ou controla o turbo');
       p.sintoma('Sem força', 1, 'Ele está sem força.');
       p.falta('Mangueiras com o motor acelerado: chiado ou óleo mostram o furo.');
     },
@@ -543,17 +609,32 @@ export const HIPOTESES = [
     cadeia: () => ['Uma mangueira solta ou fura', 'O ar do turbo escapa', 'O motor recebe menos ar', 'O carro perde força na subida e na ultrapassagem'],
   },
   {
-    id: 'alta-pressao', sistema: 'altaPressao', titulo: 'Alta pressão do diesel: filtro, água ou bomba',
+    id: 'alta-pressao', sistema: 'altaPressao', titulo: (s) => (s.tem(/^P2269/) ? 'Água no diesel' : 'Alta pressão do diesel: filtro, água ou bomba'),
     julgar(s, p) {
       if (!s.diesel) return;
-      p.codigo(/^P00(0[1-4]|8[7-9]|9[0-4])|^P019[0-4]|^P025[1-4]/, 5, 'pressão do diesel na flauta fora do esperado');
-      p.codigo(/^P02(0\d|6\d|7\d)/, 3, 'defeito em um bico');
+      p.codigo(/^P2269/, 6, 'o próprio carro percebeu água no combustível');
+      p.codigo(/^P00(0[1-4]|8[7-9]|9[0-4])|^P014[89]|^P019[0-4]|^P02(5[1-9]|60)|^P22(8[3-9]|9[0-6])/, 5, 'pressão do diesel fora do esperado');
+      p.codigo(new RegExp(`${BICO.source}|${EQUILIBRIO.source}`), 3, 'defeito em um bico');
       p.sintoma('Não pega', 1, 'Ele não pega.');
       p.falta('Água ou limalha no filtro, e o retorno de cada bico.');
     },
     porque: 'Água no diesel, que o biodiesel puxa, ou filtro trocado sem tirar o ar.',
     teste: 'Tire o filtro e olhe: água ou limalha? Limalha: pare, porque ela destrói o sistema inteiro.',
     cadeia: () => ['A água entra no diesel', 'A bomba perde a lubrificação', 'Ela solta limalha', 'A limalha entope os bicos: conserto do sistema inteiro'],
+  },
+  {
+    id: 'bico-diesel', sistema: 'altaPressao', titulo: (s) => `Bico injetor ${s.bico ?? s.cilindro ? `do cilindro ${s.bico ?? s.cilindro}` : 'do diesel'}, o fio dele ou a compressão`,
+    julgar(s, p) {
+      if (!s.diesel) return;
+      p.codigo(BICO, 5, 'defeito no circuito do bico');
+      p.codigo(EQUILIBRIO, 5, 'um cilindro trabalha diferente dos outros');
+      p.codigo(QUEIMA, 4, s.cilindro ? `só o cilindro ${s.cilindro} falha` : 'a queima falha');
+      p.sintoma('Falhando', 1, 'Ele falha.');
+      p.falta('O retorno de cada bico, medido com o motor na lenta.');
+    },
+    porque: 'Bico gasto ou entupido por água, sujeira ou limalha no diesel. Motor diesel não tem vela de ignição: sem o bico certo, o cilindro não queima.',
+    teste: 'Meça o retorno dos bicos: o que devolve bem mais que os outros está gasto. Todos iguais? Compare a compressão dos cilindros.',
+    cadeia: () => ['Água ou sujeira passa pelo filtro', 'O bico se gasta e não pulveriza', 'O cilindro queima mal', 'O motor treme, falha e solta fumaça'],
   },
   {
     id: 'aquecedoras', sistema: 'aquecedoras', titulo: 'Velas aquecedoras, ou o relé delas',
@@ -567,22 +648,25 @@ export const HIPOTESES = [
     teste: 'Meça a resistência de cada uma com o conector solto. A aberta está queimada.',
   },
   {
-    id: 'arla', sistema: 'arla', titulo: 'Arla 32: nível, qualidade ou injetor',
+    id: 'arla', sistema: 'arla', titulo: (s) => (s.tem(ARLA) ? 'Arla 32: nível, qualidade ou injetor' : 'Sensor de NOx, ou o fio dele'),
     julgar(s, p) {
-      p.codigo(/^P20(3F|4|7F|BD|E[89EF])|^P22(0[0-5]|9[EF])/, 5, 'defeito no tratamento dos gases com Arla');
-      p.sintoma('Sem força', 1, 'Ele está sem força: é a punição da central por falta de Arla.');
-      p.falta('Validade e pureza do Arla.');
+      p.codigo(ARLA, 5, 'defeito no tratamento dos gases com Arla');
+      p.codigo(NOX, 4, 'o sensor que confere o gás já tratado acusou defeito');
+      p.sintoma('Sem força', 1, 'Ele está sem força: é a punição da central quando o gás sai sem tratamento.');
+      p.falta(s.tem(ARLA) ? 'Validade e pureza do Arla.' : 'O valor do sensor muda com o motor acelerado?');
     },
-    porque: 'Arla vencido, contaminado ou acabando. Depois vem o injetor entupido.',
-    teste: 'Complete com Arla 32 certificado. Só depois mexa em injetor, sensor ou catalisador.',
-    cadeia: () => ['O Arla acaba ou está contaminado', 'O gás sai sem tratamento', 'O sensor de NOx percebe', 'A central tira a força do motor, por norma'],
+    porque: (s) => (s.tem(ARLA) ? 'Arla vencido, contaminado ou acabando. Depois vem o injetor entupido.' : 'Conector com água, fio danificado pelo calor do escapamento ou o sensor no fim da vida.'),
+    teste: (s) => (s.tem(ARLA) ? 'Complete com Arla 32 certificado. Só depois mexa em injetor, sensor ou catalisador.' : 'Conector e fio primeiro: o sensor é uma das peças mais caras do sistema.'),
+    cadeia: (s) => (s.tem(ARLA)
+      ? ['O Arla acaba ou está contaminado', 'O gás sai sem tratamento', 'O sensor de NOx percebe', 'A central tira a força do motor, por norma']
+      : ['O sensor de NOx para de medir', 'A central não sabe se o gás sai limpo', 'Na dúvida, ela tira a força do motor, por norma']),
   },
 
   // ---------- óleo e tração: param o carro ----------
   {
     id: 'oleo', sistema: 'oleo', antes: true, pare: true, titulo: 'Pressão do óleo do motor',
     julgar(s, p) {
-      p.codigo(/^P052\d/, 6, 'pressão do óleo fora do esperado');
+      p.codigo(/^P052[0-4]/, 6, 'pressão do óleo fora do esperado, ou o sensor dela');
       if (s.resp.oleo === 'Não') p.a(2, 'A troca de óleo está atrasada.');
       p.falta('A pressão medida com manômetro.');
     },
@@ -593,7 +677,8 @@ export const HIPOTESES = [
   {
     id: 'tracao', sistema: 'tracao', titulo: 'Sistema elétrico do híbrido ou elétrico',
     julgar(s, p) {
-      p.codigo(/^P0A|^P0B|^P1A/, 5, 'defeito na parte de alta tensão');
+      p.codigo(/^P0[A-F]/, 5, 'defeito na parte de alta tensão');
+      if (s.hibrido || s.eletrico) p.codigo(/^P1A/, 5, 'defeito na parte de alta tensão');
       if (s.volts !== null && s.volts < 12) p.a(1, `A bateria de 12 V está baixa (${volts(s.volts)}), e ela também acende avisos do sistema elétrico.`);
       p.falta('A saúde e a temperatura da bateria grande, pelo scanner da marca.');
     },
