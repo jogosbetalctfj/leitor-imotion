@@ -14,13 +14,13 @@ const CIRCUITO = [
 ];
 const unico = (l) => (new Set(l).size === 1 ? l[0] : null);
 
-// As falhas do câmbio automatizado. No I-Motion vêm do módulo dele; no Fiat, só o que sair junto com as do motor.
-function cambioAutomatizado(r) {
+// As falhas do câmbio. No Volkswagen vêm do módulo dele (sistema null: respondeu, mas não é I-Motion); no Fiat, só o que sair junto com as do motor.
+function doCambio(r) {
   const marca = r.carro?.marca;
   const modelo = r.carro?.modelo;
   if (r.cambio?.estado === 'lido') {
     return {
-      sistema: /up!/.test(modelo ?? '') ? 'sq100' : 'imotion',
+      sistema: r.cambio.sistema,
       falhas: (r.cambio.falhas ?? []).filter((f) => f.situacao !== 'sem falha'),
       valores: Object.fromEntries(r.cambio.valores.map((v) => [v.id, v.valor])),
     };
@@ -83,7 +83,7 @@ export function situacao(r, caso = {}) {
     sensoresFora: new Set(codigos.flatMap((c) => CIRCUITO.filter(([regra]) => regra.test(c)).map(([, nome]) => nome))).size,
     curtas: r.viagens?.partidas >= 50 && r.viagens.parte < 0.25,
     noRetrato: (pid) => r.retrato?.valores.find((s) => s.pid === pid)?.valor ?? null,
-    cambio: cambioAutomatizado(r),
+    cambio: doCambio(r),
     gnv: caso.combustivel === 'GNV', noGas: caso.combustivel === 'GNV' ? caso.noGas ?? null : null,
     sintoma: (q) => queixas.includes(q),
     resp,
@@ -214,6 +214,7 @@ const EXAMES = {
 
   cambio(s) {
     if (s.r.cambio?.estado !== 'lido') return null;
+    if (!s.cambio.sistema) return { nome: 'Câmbio', valor: 'respondeu', tom: 'neutro', estado: 'respondeu', frase: 'O módulo do câmbio respondeu. As medidas dele ainda não estão nesta página.', normal: 'AUSENTE' };
     const { pressao, temperatura, tensao } = s.cambio.valores;
     const e = (tom, estado, frase, valorDele = `${num(pressao)} bar`) => ({ nome: 'Câmbio I\u2011Motion', valor: valorDele, tom, estado, frase, normal: 'de 38 a 55 bar no óleo do robô', regua: valorDele.endsWith('bar') ? { valor: pressao, min: 0, max: 70, de: 38, ate: 55, un: 'bar' } : null });
     if (tensao < 10.5) return e('atencao', 'tensão baixa', 'Chega pouca tensão ao módulo do câmbio.', volts(tensao));

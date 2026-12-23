@@ -95,11 +95,11 @@ function pintarFicha() {
   const falta = ['marca', 'ano', 'modelo'].filter((x) => !carro[x]).concat(r.combustivel ? [] : 'combustível');
   const { nomes, assuntos, ausente } = sobreAMarca({ ...carro, combustivel: r.combustivel });
   const lido = r.cambio?.estado === 'lido';
-  const guia = (lido || r.cambio || carro.marca === 'Fiat') && sobreOCambio(carro, lido);
+  const guia = (lido ? r.cambio.sistema : r.cambio || carro.marca === 'Fiat') && sobreOCambio(carro, lido);
   const linhas = [
     carro.ano && (carro.marca || carro.modelo) && par('ano-modelo', String(carro.ano)),
     r.combustivel && par('combustível', r.combustivel),
-    lido && par('câmbio', 'I\u2011Motion'),
+    lido && r.cambio.sistema && par('câmbio', 'I\u2011Motion'),
     r.central && par('número da central', r.central),
   ].filter(Boolean);
   preencher('ficha',
@@ -332,7 +332,7 @@ function pintarResto() {
   const doCambio = r.cambio?.estado === 'lido' ? [...r.cambio.valores.map(parDoSensor), r.cambio.identificacao && par('módulo do câmbio', r.cambio.identificacao)] : [];
   const numeros = (titulo, linhas) => linhas.length > 0 && el('div', 'trecho', titulo && el('h4', '', titulo), el('dl', 'valores em-lista', linhas));
   $('bloco-numeros').hidden = !agora.length;
-  preencher('numeros', numeros('', [...agora.map(parDoSensor), ...daCentral]), numeros('De quanto a quanto, em alguns segundos', variou), numeros('Câmbio I\u2011Motion', doCambio));
+  preencher('numeros', numeros('', [...agora.map(parDoSensor), ...daCentral]), numeros('De quanto a quanto, em alguns segundos', variou), numeros('Câmbio', doCambio));
 
   const testes = r.testes ?? [];
   const km = r.sensores.find((s) => s.pid === 0x31);

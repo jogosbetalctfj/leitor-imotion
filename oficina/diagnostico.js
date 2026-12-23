@@ -83,6 +83,7 @@ const DO_FABRICANTE = /^P1|^P3[0-3]|^[BCU][1-3]/;
 // Falha que nenhuma causa explica: a página aponta ao menos o sistema dela, sem chamar isso de causa.
 function doSistema(alertas) {
   const grupos = new Map();
+  const doProprio = alertas.some((a) => a.tipo === 'cambio'); // veio do módulo do câmbio, não pelo motor
   for (const { codigo: c, modulo } of alertas) {
     const id = CAMBIO.test(modulo) ? 'cambio' : sistemaDoCodigo(c) ?? (/^P(0[789]|27|28)/.test(c) ? 'cambio' : DO_FABRICANTE.test(c) ? 'marca' : c);
     grupos.set(id, [...(grupos.get(id) ?? []), c]);
@@ -93,8 +94,9 @@ function doSistema(alertas) {
     if (q) return { id: `sistema-${id}`, sistema: id, soSistema: true, julgar, titulo: q.nome, porque: q.causas.slice(0, 2).map(simples).join(' '), teste: simples(q.confirma[0]) };
     if (id === 'cambio') {
       return {
-        id: 'sistema-cambio', sistema: null, soSistema: true, julgar, titulo: 'Falha do câmbio', porque: 'O motor só repassa o aviso. O detalhe fica no módulo do câmbio.',
-        teste: 'Peça a leitura do módulo do câmbio num scanner que fale com ele. Antes, bateria boa e o nível do fluido.',
+        id: 'sistema-cambio', sistema: null, soSistema: true, julgar, titulo: 'Falha do câmbio',
+        porque: doProprio ? 'O próprio módulo do câmbio guardou a falha. A causa mais comum dela ainda não está nesta página: AUSENTE.' : 'O motor só repassa o aviso. O detalhe fica no módulo do câmbio.',
+        teste: doProprio ? 'Bateria boa primeiro, e depois o nível e o estado do fluido do câmbio. Só então pesquise o código junto com o nome do câmbio.' : 'Peça a leitura do módulo do câmbio num scanner que fale com ele. Antes, bateria boa e o nível do fluido.',
       };
     }
     if (id === 'marca') return { id: 'sistema-marca', sistema: null, soSistema: true, julgar, titulo: 'Falha própria da marca', porque: 'O código é do fabricante, e não há descrição pública confirmada nesta página: AUSENTE.', teste: 'Pesquise o código junto com a marca e o motor, ou leia no scanner da marca.' };

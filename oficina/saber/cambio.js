@@ -12,7 +12,7 @@ export const SISTEMAS_DE_CAMBIO = {
   },
   sq100: {
     nome: 'I\u2011Motion do up! (SQ100)', marca: 'Volkswagen',
-    carros: 'up!, até 2020',
+    carros: 'up!, até 2019',
     leitura: 'esta página tenta; ainda não foi testado num up!',
     aviso: 'É elétrico, sem óleo nem bomba: pressão, acumulador e fluido não valem para ele. Depois de serviço, os dois atuadores pedem ajuste básico, ponto de contato e índice de desgaste.',
     fontes: ['ob-sq100'],
@@ -241,5 +241,7 @@ export const RECALLS_DUALOGIC = [
 ];
 export const recallsDoCarro = ({ modelo, ano } = {}) => RECALLS_DUALOGIC.filter((r) => modelo && ano && r.carros.test(modelo) && ano >= r.anos[0] && ano <= r.anos[1]);
 
-export const MODELOS_IMOTION = /\bGol\b|Voyage|Fox|\bPolo\b|up!/; // \b: Golf não é Gol
+// Último ano-modelo com I-Motion. A linha 2018 do Voyage já saiu sem ele (car.blog.br, 10/2017), o Gol e o Voyage 2019 ganharam o automático de 6
+// marchas (Mecânica Online, 07/2018), e o up!, o último de todos, perdeu na linha 2020 (Motor Show, 05/2019). No Polo, o de 2014 foi o último dessa geração.
+export const ULTIMO_IMOTION = [[/\bGol\b|Voyage/, 2018], [/Fox|up!/, 2019], [/\bPolo\b/, 2014]]; // \b: Golf não é Gol
 export const MODELOS_DUALOGIC = /Stilo|Linea|Bravo|Punto|Idea|Palio|Siena|Strada|Uno|Mobi|Argo|Cronos/;

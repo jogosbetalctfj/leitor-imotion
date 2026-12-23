@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { ELM, TempoEsgotado } from '../src/elm.js';
 import { exigirSomenteLeitura } from '../src/somente-leitura.js';
 import { CARROS, CarroOficina } from '../oficina/demo-oficina.js';
+import { podeTerIMotion } from '../oficina/cambio-vw.js';
+import { diagnosticar } from '../oficina/diagnostico.js';
 import { veredito } from '../oficina/exames.js';
 import { PASSOS, lerMotor, relerCambio } from '../oficina/leitura-oficina.js';
 import { lerEscapamento, lerQueima, lerSensor, lerSonda, lerTestes, lerViagens, nomeDaSonda } from '../oficina/sensores.js';
@@ -73,6 +75,27 @@ test('câmbio I-Motion: lê junto com o motor, sem perguntar nada', async () => 
   assert.deepEqual(r.cambio.falhas.map((f) => f.codigo), ['P060A', 'P0810', 'P175D']);
   assert.ok(r.cambio.valores.some((v) => v.id === 'pressao' && v.un === 'bar'));
   assert.equal((await ler(CARROS.falhando)).r.cambio, null); // Chevrolet: não procura
+});
+
+test('câmbio I-Motion: só procura até o último ano-modelo de cada um', () => {
+  const pode = (modelo, ano, marca = 'Volkswagen') => podeTerIMotion({ marca, modelo, ano });
+  assert.deepEqual([['Gol', 2018], ['Voyage', 2018], ['Fox ou CrossFox', 2019], ['up!', 2019], ['Polo (até 2014)', 2014], ['Gol', null], [null, 2016], [null, null]].map((x) => pode(...x)), Array(8).fill(true));
+  assert.deepEqual([['Gol', 2019], ['Voyage', 2019], ['up!', 2020], ['Polo', 2018], ['Golf', 2015], ['Gol', 2008], [null, 2021], ['Virtus', 2019]].map((x) => pode(...x)), Array(8).fill(false));
+  assert.equal(pode('Gol', 2015, 'Fiat'), false);
+});
+
+// Volkswagen importado, de modelo que a tabela não conhece, com um câmbio que fala UDS.
+const comCambioUDS = (itens, falhas) => ({ ...carro({ chassi: '3VWTESTEXGX123456' }), outros: [{ pede: '7E1', responde: '7E9', itens, falhas }] });
+
+test('outro câmbio que responde não vira I-Motion, e "ainda não testei" não vira falha', async () => {
+  const { r } = await ler(comCambioUDS({ F187: '0AM300058H', F197: 'GSG DQ200-MQB' }, [['P17BF', 0x00, 0x09], ['P0741', 0x00, 0x50], ['P0730', 0x00, 0x08]]));
+  assert.deepEqual([r.carro.marca, r.carro.modelo, r.cambio.estado, r.cambio.sistema], ['Volkswagen', null, 'lido', null]);
+  assert.deepEqual(r.cambio.falhas.map((f) => [f.codigo, f.situacao]), [['P17BF', 'presente agora'], ['P0741', 'sem falha'], ['P0730', 'guardada']]);
+  const d = diagnosticar(r, { queixas: [] });
+  assert.deepEqual(d.alertas.map((a) => a.id), ['P17BF', 'P0730']);
+  assert.ok(!/Motion|óleo do robô/.test(JSON.stringify(d)));
+  assert.ok(d.problemas.every((x) => x.causa.soSistema)); // sem causa inventada
+  assert.equal((await ler(comCambioUDS({ F197: 'ASG SQ100' }, []))).r.cambio.sistema, 'sq100');
 });
 
 test('a ligação caiu na parte do câmbio: a leitura do motor continua valendo', async () => {

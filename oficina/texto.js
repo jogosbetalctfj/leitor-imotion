@@ -77,7 +77,8 @@ export function avisoDoCambio({ queixas, leitura: r }) {
   const queixa = queixas.includes(QUEIXA_DE_CAMBIO);
   const marca = r.carro?.marca;
   if (cambioLido(r)) {
-    return queixa ? { titulo: 'O câmbio já foi lido junto', texto: 'Quer ver ele trabalhando, engatando a marcha? O leitor do câmbio mostra ao vivo.', leitor: true } : null;
+    if (!queixa) return null;
+    return { titulo: 'O câmbio já foi lido junto', ...(r.cambio.sistema ? { texto: 'Quer ver ele trabalhando, engatando a marcha? O leitor do câmbio mostra ao vivo.', leitor: true } : { texto: 'As falhas guardadas nele estão nos alertas.', leitor: false }) };
   }
   if (r.cambio) { // Volkswagen que pode ter I-Motion: a página procurou
     const porque = {
@@ -148,7 +149,7 @@ function linhasDoCambio(r) {
   const falhas = r.cambio.falhas?.filter((f) => f.situacao !== 'sem falha');
   return [
     '',
-    `*Câmbio I\u2011Motion:* ${falhas === undefined ? 'falhas AUSENTE' : falhas.length ? plural(falhas.length, 'falha', 'falhas') : 'nenhuma falha'}`,
+    `*Câmbio${r.cambio.sistema ? ' I\u2011Motion' : ''}:* ${falhas === undefined ? 'falhas AUSENTE' : falhas.length ? plural(falhas.length, 'falha', 'falhas') : 'nenhuma falha'}`,
     ...(falhas ?? []).map((f) => `• ${f.codigo} (${f.situacao ?? 'estado AUSENTE'}): ${nomeNoCambio(f.codigo)}`),
     ...(r.cambio.valores.length ? [emLinha(r.cambio.valores)] : []),
     ...(r.cambio.identificacao ? [`módulo ${r.cambio.identificacao}`] : []),

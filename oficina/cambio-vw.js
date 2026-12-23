@@ -5,13 +5,21 @@ import { TempoEsgotado } from '../src/elm.js';
 import { perfilDoModulo } from '../src/gravacao.js';
 import { PEDIDOS_FALHAS_K, abrirLinhaK, sondarUDS } from '../src/leitura.js';
 import { analisar, ascii, estadoKWP, lerBlocoKWP, lerDTCsKWP } from '../src/protocolo.js';
-import { MODELOS_IMOTION } from './saber/cambio.js';
+import { ULTIMO_IMOTION } from './saber/cambio.js';
 
-// Vale a pena procurar? A Volkswagen vendeu o I-Motion de 2009 a 2020. Modelo que a tabela não conhece entra: melhor perder 5 segundos que o defeito.
+// Vale a pena procurar? Depois do último ano-modelo de cada um, o câmbio que responder é outro: o Gol e o Voyage 2019 já são automáticos comuns.
+// Modelo que a tabela não conhece entra: melhor perder 5 segundos que o defeito.
 export function podeTerIMotion(carro) {
   const { marca, modelo, ano } = carro ?? {};
-  const naEpoca = ano == null || (ano >= 2009 && ano <= 2020);
-  return marca === 'Volkswagen' && naEpoca && (!modelo || MODELOS_IMOTION.test(modelo));
+  const ultimo = modelo ? ULTIMO_IMOTION.find(([m]) => m.test(modelo))?.[1] : 2019;
+  return marca === 'Volkswagen' && Boolean(ultimo) && (ano == null || (ano >= 2009 && ano <= ultimo));
+}
+
+// Que câmbio respondeu? Vale o que o módulo diz de si e, sem isso, o modelo do carro. null: é outro câmbio, automático comum ou DSG.
+const DO_IMOTION = /C348|SQ ?200|0C3 ?927|\bASG\b/i;
+function qualCambio(identificacao, modelo) {
+  if (/up!/.test(modelo ?? '') || /SQ ?100/i.test(identificacao ?? '')) return 'sq100';
+  return DO_IMOTION.test(identificacao ?? '') || ULTIMO_IMOTION.some(([m]) => m.test(modelo ?? '')) ? 'imotion' : null;
 }
 
 // Só valem para o módulo que já lemos num carro de verdade. O que cada campo mede é conclusão nossa, tirada dos testes com ele.
@@ -35,21 +43,23 @@ async function tentar(elm, cmd, opcoes) {
   }
 }
 
-// Estado de uma falha em UDS (ISO 14229): bit 0 = falhando agora, bit 2 = pendente, bit 3 = confirmada.
+// Estado de uma falha em UDS (ISO 14229): bit 0 = falhando agora, bit 2 = pendente, bit 3 = confirmada. Sem nenhum dos três não é falha:
+// há módulo que manda a lista inteira do que sabe testar, com "ainda não testei".
 const estadoUDS = (status) => {
   const b = parseInt(status, 16);
-  return b & 1 ? 'presente agora' : b & 4 ? 'pendente' : 'guardada';
+  return b & 1 ? 'presente agora' : b & 4 ? 'pendente' : b & 8 ? 'guardada' : 'sem falha';
 };
 
-// → { estado, identificacao, falhas, valores }. estado: 'lido', 'calado' (acordou e não respondeu) ou 'não respondeu'.
+// → { estado, sistema, caminho, identificacao, falhas, valores }. estado: 'lido', 'calado' (acordou e não respondeu) ou 'não respondeu'.
 // falhas: null = AUSENTE (o módulo não deu a lista); lista vazia = nenhuma falha guardada.
-export async function lerCambioVW(elm, { can = false } = {}) {
-  const c = { estado: 'não respondeu', caminho: null, identificacao: null, falhas: null, valores: [] };
+export async function lerCambioVW(elm, { can = false, modelo = null } = {}) {
+  const c = { estado: 'não respondeu', sistema: null, caminho: null, identificacao: null, falhas: null, valores: [] };
   if (can) {
     const u = await sondarUDS(elm);
     if (u.fala) {
       const falhas = u.falhas?.map(({ codigo, status }) => ({ codigo: codigo.slice(0, 5), status, situacao: estadoUDS(status) })) ?? null;
-      return Object.assign(c, { estado: 'lido', caminho: 'rede CAN', identificacao: u.itens.map((i) => i.valor).filter(Boolean).join(' ') || null, falhas });
+      const identificacao = u.itens.map((i) => i.valor).filter(Boolean).join(' ') || null;
+      return Object.assign(c, { estado: 'lido', sistema: qualCambio(identificacao, modelo), caminho: 'rede CAN', identificacao, falhas });
     }
   }
   try {
@@ -59,6 +69,7 @@ export async function lerCambioVW(elm, { can = false } = {}) {
     const pedir = async (cmd) => analisar(await tentar(elm, cmd, { ctx: 'kwp', timeout: 5000 }), '4').quadros.find((q) => q.id === k.origem && q.bytes.length)?.bytes ?? null;
     const id = k.respostaId ?? (await pedir('1A9B'));
     if (id?.[0] === 0x5a) c.identificacao = ascii(id.slice(2)).replace(/\s+/g, ' ');
+    c.sistema = qualCambio(c.identificacao, modelo);
     await pedir('1089'); // sessão de diagnóstico da VW: sem ela, há módulo que recusa falhas e blocos
     for (const p of PEDIDOS_FALHAS_K) {
       const f = await pedir(p);

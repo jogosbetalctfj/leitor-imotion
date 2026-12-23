@@ -67,7 +67,7 @@ test('medida em vermelho é alerta, abre o diagnóstico e tem causa, mesmo sem c
     'ar a −40 °C': [leitura({ sensores: { 0x0f: -40 } }), 'sensor-ar'],
     'mistura em +27%': [leitura({ sensores: { 0x06: 7, 0x07: 20 } }), 'pressao'],
     'mistura em −26%': [leitura({ sensores: { 0x06: -6, 0x07: -20 } }), 'rica'],
-    'câmbio a 12 bar com o motor ligado': [leitura({ cambio: { estado: 'lido', falhas: [], valores: [{ id: 'pressao', valor: 12 }] } }), 'cambio-pressao'],
+    'câmbio a 12 bar com o motor ligado': [leitura({ cambio: { estado: 'lido', sistema: 'imotion', falhas: [], valores: [{ id: 'pressao', valor: 12 }] } }), 'cambio-pressao'],
   };
   for (const [nome, [r, causa]] of Object.entries(casos)) {
     assert.equal(veredito(r), 'falha', nome);
@@ -143,7 +143,7 @@ test('falha só pendente nunca vira pista forte', () => {
 });
 
 // ---------- câmbio automatizado ----------
-const comCambio = (falhas, pressao = 47) => ({ cambio: { estado: 'lido', falhas: falhas.map(([codigo, situacao]) => ({ codigo, situacao })), valores: [{ id: 'pressao', valor: pressao }] } });
+const comCambio = (falhas, pressao = 47) => ({ cambio: { estado: 'lido', sistema: 'imotion', falhas: falhas.map(([codigo, situacao]) => ({ codigo, situacao })), valores: [{ id: 'pressao', valor: pressao }] } });
 
 test('câmbio I-Motion: falha presente agora pesa mais que a guardada, e "sem falha" não conta', () => {
   const agora = primeira(leitura(comCambio([['P175D', 'presente agora'], ['P0810', 'guardada']])));

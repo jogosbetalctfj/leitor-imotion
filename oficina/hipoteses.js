@@ -693,7 +693,7 @@ const PRESENTE = 'presente agora';
 const simples = (x) => x.texto ?? x;
 
 export function hipotesesDoCambio(s) {
-  if (!s.cambio?.falhas.length && !(s.cambio && s.ex.cambio?.tom === 'defeito')) return [];
+  if (!s.cambio?.sistema || (!s.cambio.falhas.length && s.ex.cambio?.tom !== 'defeito')) return []; // sem sistema, é outro câmbio: estas famílias não valem
   const { falhas, sistema, valores } = s.cambio;
   const familias = new Map();
   for (const f of falhas) {

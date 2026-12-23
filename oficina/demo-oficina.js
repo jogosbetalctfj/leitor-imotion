@@ -183,7 +183,8 @@ export class CarroOficina extends TransporteDemo {
       this.achou = Boolean(this.carro.proto);
     }
     const b = n.match(/../g).map((x) => parseInt(x, 16));
-    const linhas = this.carro.modulos.flatMap((m) => this._doModulo(m, b, n));
+    const outro = this.carro.outros?.find((m) => m.pede === this.e.sh);
+    const linhas = outro ? this._doOutro(outro, b) : this.carro.modulos.flatMap((m) => this._doModulo(m, b, n));
     saida.push(...(this.achou ? (linhas.length ? linhas : ['NO DATA']) : ['UNABLE TO CONNECT']));
     return `${this.e.eco ? `${linha}\r` : ''}${saida.join('\r')}\r\r>`;
   }
@@ -194,6 +195,18 @@ export class CarroOficina extends TransporteDemo {
     if (!can) return msgs.map((d) => this._linhaDaK(m.id, d));
     const q = msgs.flatMap((d) => this._quadros(m.id, d));
     return q.length > 1 && this.carro.corta?.includes(pedido) ? [q[0], q[0]] : q;
+  }
+
+  // Os outros módulos do carro falam UDS, cada um no endereço dele: "está aí?" (3E), identificação (22) e falhas (19 02).
+  // falhas: [código, tipo, estado]. Só saem as que têm algum dos estados pedidos, como na norma.
+  _doOutro({ responde, itens = {}, falhas = [] }, [modo, a, b]) {
+    if (!this._passa(parseInt(responde, 16))) return [];
+    const texto = modo === 0x22 && itens[hex2(a) + hex2(b)];
+    const dados = modo === 0x3e ? [0x7e, 0x00]
+      : texto ? [0x62, a, b, ...[...texto].map((c) => c.charCodeAt(0))]
+        : modo === 0x19 && a === 0x02 ? [0x59, 0x02, 0xff, ...falhas.filter(([, , estado]) => estado & b).flatMap(([codigo, tipo, estado]) => [...bytesDoCodigo(codigo), tipo, estado])]
+          : [0x7f, modo, modo === 0x22 ? 0x31 : 0x11];
+    return this._quadros(responde, dados);
   }
 
   _linhaDaK(id, dados) {
