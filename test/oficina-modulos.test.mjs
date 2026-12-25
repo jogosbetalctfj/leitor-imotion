@@ -10,8 +10,8 @@ import { veredito } from '../oficina/exames.js';
 import { lerMotor } from '../oficina/leitura-oficina.js';
 import { lerOutrosModulos } from '../oficina/modulos.js';
 import { FALHAS_CONHECIDAS, falhaDoModulo, noModulo, ondeProcurar, RODAS, rodaDaFalha } from '../oficina/saber/modulos.js';
-import { foraDoAlcance, porqueNaoLeu, textoDaLeitura, textoParaODono } from '../oficina/texto.js';
-import { dosModulos, ELMOficina } from '../oficina/trava.js';
+import { foraDoAlcance, naoLidos, porqueNaoLeu, textoDaLeitura, textoParaODono } from '../oficina/texto.js';
+import { AIRBAG_NA_LINHA_K_DESDE, dosModulos, ELMOficina, podeAcordarOAirbag } from '../oficina/trava.js';
 
 const CHASSI = '9BWCTECHXNX123456'; // inventado
 const novo = async (carro) => {
@@ -39,12 +39,12 @@ const leitura = (modulos, { marca = null, mais, ...r } = {}) => ({
 const causas = (r) => diagnosticar(r).problemas.map((x) => x.causa);
 
 // ---------- a trava ----------
-test('a trava da oficina só acrescenta quatro comandos do adaptador, e nenhum que mude o carro', async () => {
-  for (const c of ['ATFCSH715', 'AT FC SH 18DA28', 'ATFCSD300000', 'ATFCSM0', 'ATFCSM1', 'ATIIA03', 'ATIIA09', 'ATIIA15', 'ATIIA17']) {
+test('a trava da oficina só acrescenta cinco comandos do adaptador, e nenhum que mude o carro', async () => {
+  for (const c of ['ATSH6A9', 'ATSH6AD', 'ATSH6B5', 'ATFCSH715', 'AT FC SH 6AD', 'ATFCSD300000', 'ATFCSM0', 'ATFCSM1', 'ATIIA03', 'ATIIA09', 'ATIIA15', 'ATIIA17']) {
     assert.ok(dosModulos(c), c);
     assert.throws(() => exigirSomenteLeitura(c, 'obd'), `o leitor principal continua sem ${c}`);
   }
-  const FORA = ['ATFCSD30FF00', 'ATFCSD0104', 'ATFCSM2', 'ATFCSH7', 'ATIIA10', 'ATIIA46', 'ATPP0CSV00', 'ATFCSM1\r04', '04', '14FFFFFF', '14FF00', '2E060000', '2F0601', '3103FF00', '3101', '300107', '3B9B', '1101', '1003', '1085', '2701', '2803', '8502', '3400'];
+  const FORA = ['ATSH6A8', 'ATSH280', 'ATFCSH280', 'ATFCSH18DA28', 'ATFCSD30FF00', 'ATFCSD0104', 'ATFCSM2', 'ATFCSH7', 'ATIIA10', 'ATIIA46', 'ATPP0CSV00', 'ATFCSM1\r04', '04', '14FFFFFF', '14FF00', '2E060000', '2F0601', '3103FF00', '3101', '300107', '3B9B', '1101', '1003', '1085', '2701', '2803', '8502', '3400'];
   const elm = await novo(CARROS.mqb);
   for (const c of FORA) {
     assert.ok(!dosModulos(c), c);
@@ -155,6 +155,37 @@ test('Hyundai fala o jeito antigo, e o Gol na linha K também: as falhas saem co
   const { r: gol } = await doCarro('linhaK');
   assert.deepEqual(gol.outros.modulos.map((m) => [m.nome, m.caminho, m.falhas?.map((f) => f.codigo) ?? null, Boolean(m.antigo)]), [['ABS', 'linha K', ['00285', '00532'], false], ['airbag', 'linha K', [], false], ['painel', 'linha K', null, true]]);
   assert.deepEqual(gol.outros.calados, ['central elétrica']);
+});
+
+// Aviso da Ross-Tech ('ross-airbag'): em Volkswagen de 2000 e 2001, conversar com o airbag por um adaptador simples já o deixou com a luz acesa para sempre.
+test('Volkswagen antigo: a página não acorda o airbag pela linha K, e diz por quê', async () => {
+  const doAno = (letra) => ({ ...CARROS.linhaK, modulos: [{ ...CARROS.linhaK.modulos[0], chassi: `9BWAAT5UX${letra}X123456` }] });
+  for (const [letra, ano, pergunta] of [['Y', 2000, false], ['1', 2001, false], ['5', 2005, false], ['6', 2006, true], ['C', 2012, true]]) {
+    const { r, enviados } = await ler(doAno(letra));
+    assert.equal(r.carro.ano, ano);
+    assert.equal(enviados.includes('ATIIA15'), pergunta, `${ano}`);
+    assert.ok(enviados.includes('ATIIA03') && enviados.includes('ATIIA17'), 'o ABS e o painel continuam');
+    assert.deepEqual(r.outros.poupados, pergunta ? [] : ['airbag']);
+    assert.ok(!r.outros.calados.includes('airbag'), 'quem não foi perguntado não está calado');
+    const texto = naoLidos(r);
+    if (pergunta) assert.doesNotMatch(texto, /de propósito/);
+    else assert.match(texto, /airbag \(não perguntei de propósito: em Volkswagen antigo só a pergunta já pode deixar a luz do airbag acesa para sempre/);
+  }
+});
+
+test('a trava também segura o airbag, mesmo que alguém esqueça de conferir o ano', async () => {
+  const elm = await novo(CARROS.linhaK);
+  for (const ano of [null, undefined, NaN, '2012', 1999, AIRBAG_NA_LINHA_K_DESDE - 1]) {
+    elm.anoDoCarro = ano;
+    assert.ok(!podeAcordarOAirbag(ano), String(ano));
+    for (const c of ['ATIIA15', 'at iia 15']) await assert.rejects(elm.enviar(c), /BLOQUEADO|bloqueado/i, `${ano} ${c}`);
+  }
+  assert.ok(!elm.t.escritas.some((x) => /IIA/i.test(x)));
+  assert.match(elm.log.at(-1).texto, /BLOQUEADO \(airbag/);
+  elm.anoDoCarro = AIRBAG_NA_LINHA_K_DESDE;
+  await elm.enviar('ATIIA15');
+  await lerOutrosModulos(elm, { numero: '5', marca: 'Volkswagen' }); // outro carro, sem o ano: o do anterior não vale para ele
+  await assert.rejects(elm.enviar('ATIIA15'), /bloqueado/i);
 });
 
 test('módulo que não respondeu entra nos calados, e carro sem nenhum outro módulo termina a busca', async () => {

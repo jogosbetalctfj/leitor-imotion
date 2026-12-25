@@ -7,6 +7,7 @@ import { ascii, estadoKWP, hex2, lerDTCsKWP, lerDTCsUDS, mensagens } from '../sr
 import { estadoUDS, lerPelaLinhaK } from './cambio-vw.js';
 import { DESCARTADO, temChassi } from './chassi.js';
 import { LINHA_K_VW, nomePeloTexto, ondeProcurar, temLinhaKDaVW } from './saber/modulos.js';
+import { podeAcordarOAirbag } from './trava.js';
 
 const LIMITE = 45e3; // ms procurando: mais que isso, quem está no carro desiste
 const COM_CALMA = 'ATST32'; // espera 200 ms: endereço conhecido, nomes e listas
@@ -35,12 +36,14 @@ function filtroDe(respostas) {
 // O motor e o câmbio respondem no lugar que a norma do OBD-II reserva: não provam que a lista da marca serve para este carro.
 const doOBD = ({ endereco, caminho }) => caminho === 'rede CAN' && (/^7E/.test(endereco) || /^1[0-9A-F]$/.test(endereco));
 
-// → { estado, motivo, modulos, calados }. Nunca falha: o que deu errado vira o estado.
+// → { estado, motivo, modulos, calados, poupados }. Nunca falha: o que deu errado vira o estado.
 //   estado: 'lido' (foi até o fim), 'parado' (motivo: 'pessoa' ou 'tempo'), 'caiu', 'adaptador' (ele não deixa) ou 'não procurado' (motivo: 'andando' ou 'rede').
 //   módulo: { nome, endereco, caminho, identificacao, falhas, quantas, antigo }. nome null: respondeu, e não se sabe qual é. falhas null: não deu a lista;
 //   quantas: disse só o número. antigo: fala um protocolo que o adaptador não fala. calados: os que a lista da marca tem e não responderam.
-export async function lerOutrosModulos(elm, { numero, marca = null, andando = false, comCambio = true, limite = LIMITE, aoAchar = () => {}, sinal = null } = {}) {
-  const r = { estado: 'lido', motivo: null, modulos: [], calados: [] };
+//   poupados: os que a página não chamou de propósito, para não estragar (o airbag de Volkswagen antigo: ver trava.js).
+export async function lerOutrosModulos(elm, { numero, marca = null, ano = null, andando = false, comCambio = true, limite = LIMITE, aoAchar = () => {}, sinal = null } = {}) {
+  const r = { estado: 'lido', motivo: null, modulos: [], calados: [], poupados: [] };
+  elm.anoDoCarro = ano; // a trava também confere
   const can = /^[6-9]$/.test(numero);
   if (andando || (!can && !temLinhaKDaVW(marca))) return Object.assign(r, { estado: 'não procurado', motivo: andando ? 'andando' : 'rede' });
 
@@ -174,6 +177,10 @@ export async function lerOutrosModulos(elm, { numero, marca = null, andando = fa
     try {
       for (const onde of LINHA_K_VW) {
         if (acabou()) return;
+        if (onde.nome === 'airbag' && !podeAcordarOAirbag(ano)) {
+          r.poupados.push(onde.nome);
+          continue;
+        }
         const k = await lerPelaLinhaK(elm, onde);
         if (/não aceitou/.test(k.erro ?? '')) throw new NaoObedece(k.erro);
         const antigo = k.palavras === '01 8A'; // KW1281
