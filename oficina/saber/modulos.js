@@ -25,7 +25,7 @@ const LIVROS = [
 // De onde saíram os endereços acima e o sentido de cada falha, mais abaixo.
 export const ONDE_LEMOS = [
   'opendbc', 'canze', 'psa-diag', 'jl-uds', 'ranger-modulos', 'ipace-modulos', 'kona-modulos', 'mqb-sniffer',
-  'sae-j2012', 'vag-numeros', 'hyundai-codigos', 'sentra-rodas', 'toyota-rodas', 'mitsubishi-rodas', 'hella-corsa', 'ecu-up-abs',
+  'sae-j2012', 'vag-numeros', 'hyundai-codigos', 'sentra-rodas', 'toyota-rodas', 'mitsubishi-rodas', 'hella-corsa', 'ecu-up-abs', 'ross-airbag',
 ];
 
 const COMUM = { bits: 11, responde: VIZINHO, lista: [] };
@@ -68,7 +68,8 @@ function faixaDe({ bits, faixa, responde }) {
 }
 
 // Volkswagen de linha K: o módulo acorda num endereço e responde em outro, o da norma SAE J2178. O câmbio faz assim num carro de verdade
-// (acorda em 02, responde em 1A), e o ABS está documentado no kw1281test. Airbag, painel e central elétrica são conclusão nossa.
+// (acorda em 02, responde em 1A), e o ABS está documentado no kw1281test. Airbag, painel e central elétrica são conclusão nossa. O airbag só é chamado em
+// carro de 2006 em diante, e o porquê está em trava.js.
 export const LINHA_K_VW = [
   { endereco: 0x03, nome: 'ABS', cabecalhos: [0x28, 0x03] }, { endereco: 0x15, nome: 'airbag', cabecalhos: [0x58, 0x15] },
   { endereco: 0x17, nome: 'painel', cabecalhos: [0x60, 0x17] }, { endereco: 0x09, nome: 'central elétrica', cabecalhos: [0x40, 0x09] },

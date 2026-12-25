@@ -31,6 +31,7 @@ test('gravação, codificação, atuadores, segurança e programação são bloq
 });
 
 test('comandos perigosos do próprio adaptador são bloqueados', () => {
+  for (const c of ['ATSPA', 'ATSPB', 'ATSPC']) barra(c, 'obd'); // caminhão (J1939), onde perguntar já pode apagar, e as que o dono do adaptador inventa
   for (const c of ['ATPP 0C SV 23', 'ATPP0CON', 'AT@3 ABC', 'ATBRD 23', 'ATWM 81 10 F1 3E', 'ATWM8202F13E', 'ATXYZ']) barra(c, 'obd');
   // escuta só passiva e linha K só com câmbio (02) ou motor (01). v6: o ATSI passou a valer (é o mesmo início
   // lento que o 1º pedido já fazia, no endereço do ATIIA, que continua limitado a 01 e 02); o início rápido

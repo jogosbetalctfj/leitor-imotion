@@ -80,6 +80,7 @@ export const FONTES = {
   'sae-j2012': ['SAE J2012, a norma dos códigos', '12/2007', 'https://www.slideshare.net/slideshow/sae-dtc-definitions-j2012-revised-dec2007/259479876'],
   'vag-numeros': ['Números de falha da Volkswagen', '', 'https://www.akk.org/~sledge/auto/Fehlercodes%20VAG%20english.pdf'],
   'hyundai-codigos': ['YOUCANIC, códigos da Hyundai', '', 'https://www.youcanic.com/guide/hyundai-fault-code-dtc'],
+  'ross-airbag': ['Ross-Tech, problemas conhecidos de Volkswagen (em inglês)', '', 'https://ross-tech.com/vag-com/vw_issues.php'],
   'sentra-rodas': ['Manual do Nissan Sentra, sensores de roda', '', 'https://b17.nisentra.com/c1101_c1102_c1103_c1104_wheel_sensor-926.html'],
   'toyota-rodas': ['Manual do Toyota Prius, sensores de roda', '', 'https://attachments.priuschat.com/attachment-files/2021/03/203661_C020031C020532C127171C127272_Front_Speed_Sensor_RH_Circuit.pdf'],
   'mitsubishi-rodas': ['Mitsubishi, boletim do Eclipse Cross', '2023', 'https://static.nhtsa.gov/odi/tsbs/2023/MC-10231414-0001.pdf'],

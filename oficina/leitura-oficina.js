@@ -21,7 +21,7 @@ import {
   COMBUSTIVEL, MALHA, NO_RETRATO, NORMA, ORDEM, SEM_MAPA, SENSORES, arredondar, ehCompressao, ehDiesel, lerEscapamento, lerQueima, lerSensor, lerSonda, lerTestes, lerViagens, letrasDoModo9, numeroDaCentral,
 } from './sensores.js';
 
-export const VERSAO = 'ensaio 6';
+export const VERSAO = 'ensaio 6.1';
 export const PASSOS = {
   adaptador: 'Falando com o adaptador',
   carro: 'Chamando o carro',
@@ -248,13 +248,13 @@ async function lerTudo(elm, { aoPasso, sinal, agora = () => new Date() } = {}) {
     }
     if (comOutros) passo('outros');
     r.outros = await lerOutrosModulos(elm, {
-      numero: carro.numero, marca: r.carro?.marca, comCambio: !comIMotion, sinal,
+      numero: carro.numero, marca: r.carro?.marca, ano: r.carro?.ano, comCambio: !comIMotion, sinal,
       andando: r.sensores.find((s) => s.pid === 0x0d)?.valor > 0, // com o carro parado: é a hora de conversar com o freio e a direção
       aoAchar: (modulos) => passo('outros', modulos.map(nomeDoModulo)),
     });
   } catch {
     if (comIMotion) r.cambio ??= { estado: 'caiu', sistema: null, caminho: null, identificacao: null, falhas: null, valores: [] };
-    r.outros ??= { estado: 'caiu', motivo: null, modulos: [], calados: [] };
+    r.outros ??= { estado: 'caiu', motivo: null, modulos: [], calados: [], poupados: [] };
   }
   r.segundos = Math.round((Date.now() - inicio) / 1000);
   return r;

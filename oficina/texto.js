@@ -85,10 +85,13 @@ export function porqueNaoLeu({ outros }) {
   if (estado === 'adaptador') return 'este adaptador não consegue chamar os outros módulos';
   return PAROU[motivo];
 }
+const porquePoupei = ({ carro }) => `não perguntei de propósito: ${Number.isInteger(carro?.ano) ? '' : 'o ano do carro ficou AUSENTE, e '}em Volkswagen antigo só a pergunta já pode deixar a luz do airbag acesa para sempre. Quem lê esse é o scanner da marca`;
 // "ABS e painel (procurei, e a lista de falhas não veio)". O câmbio I-Motion que não respondeu já tem a frase dele em ausentes().
 export function naoLidos(r) {
+  const poupados = r.outros?.poupados ?? []; // leitura guardada antes desta regra não tem
   const fora = foraDoAlcance(r).filter((x) => !r.cambio || !x.includes('câmbio'));
-  return fora.length ? `${emFrase(fora)} (${porqueNaoLeu(r)})` : '';
+  const calados = fora.filter((x) => !poupados.includes(x));
+  return [calados.length && `${emFrase(calados)} (${porqueNaoLeu(r)})`, poupados.length > 0 && `${emFrase(poupados)} (${porquePoupei(r)})`].filter(Boolean).join('; ');
 }
 
 // O câmbio que não entrou na leitura. Diz o que foi tentado e por onde seguir. null: não há o que dizer.
